@@ -17,6 +17,7 @@ __all__ = [
     "progress_flags",
     "randomize_encoder_bias",
     "randomize_joint_viscous_friction",
+    "reset_joints_to_default",
     "randomize_wrist_camera_mount",
     "success",
     "vial_dropped",
@@ -36,6 +37,7 @@ from .events import (
     randomize_encoder_bias,
     randomize_joint_viscous_friction,
     randomize_wrist_camera_mount,
+    reset_joints_to_default,
 )
 from .observations import (
     encoder_joint_pos,

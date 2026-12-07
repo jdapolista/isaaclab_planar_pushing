@@ -31,6 +31,27 @@ def _ids(env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice | None) -> torch.
     return env_ids
 
 
+def reset_joints_to_default(
+    env: ManagerBasedRLEnv,
+    env_ids: torch.Tensor | slice | None,
+    asset_cfg: SceneEntityCfg | None = None,
+) -> None:
+    """Restore selected joints to their default state and synchronize their controller targets."""
+    if asset_cfg is None:
+        asset_cfg = SceneEntityCfg("robot")
+    ids = _ids(env, env_ids)
+    robot = env.scene[asset_cfg.name]
+    joint_ids = asset_cfg.joint_ids
+    joint_position = robot.data.default_joint_pos.torch[ids][:, joint_ids].clone()
+    joint_velocity = robot.data.default_joint_vel.torch[ids][:, joint_ids].clone()
+    write_joint_ids = None if isinstance(joint_ids, slice) and joint_ids == slice(None) else joint_ids
+
+    robot.write_joint_position_to_sim_index(position=joint_position, joint_ids=write_joint_ids, env_ids=ids)
+    robot.write_joint_velocity_to_sim_index(velocity=joint_velocity, joint_ids=write_joint_ids, env_ids=ids)
+    robot.set_joint_position_target_index(target=joint_position, joint_ids=write_joint_ids, env_ids=ids)
+    robot.set_joint_velocity_target_index(target=joint_velocity, joint_ids=write_joint_ids, env_ids=ids)
+
+
 def _yaw_quat(angle: torch.Tensor) -> torch.Tensor:
     zeros = torch.zeros_like(angle)
     return quat_from_euler_xyz(zeros, zeros, angle)

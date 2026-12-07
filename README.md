@@ -2,10 +2,12 @@
 
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
-The `feature/planar-pushing` branch exposes the planar-pushing task identity while temporarily retaining the verified
-SO-101 vial-placement state-teacher behavior ported from `IsaacLabTutorial` `origin/main` commit
-`917689a8876cfc154ab0216d5f378622ab9d1322`. The behavior will be converted incrementally; pushing physics is not
-implemented yet.
+The `feature/planar-pushing` branch is being converted incrementally from the verified SO-101 vial-placement
+state-teacher baseline ported from `IsaacLabTutorial` `origin/main` commit
+`917689a8876cfc154ab0216d5f378622ab9d1322`. Its current runtime skeleton contains the SO-101, a dynamic puck, a fixed
+visual goal, and the desk. It uses robot-only state observations, nominal robot and puck resets, zero reward terms, and
+temporary six-joint actions. Puck observations, fixed-gripper actions, pushing rewards, curriculum resets, and success
+evaluation are not implemented yet.
 
 
 ## Installation
@@ -30,22 +32,26 @@ uv run --extra ovphysx isaaclab random_agent --task Isaac-Planar-Pushing-SO101-v
 
 Commit `pyproject.toml` and `uv.lock` so collaborators use the same environment.
 
-## Run the planar-pushing task identity
+## Run the planar-pushing runtime skeleton
 
-The task ID is `Isaac-Planar-Pushing-SO101-v0`. On this feature branch it still runs the verified vial baseline behavior.
-List the registered task and run a short Newton smoke test with:
+The task ID is `Isaac-Planar-Pushing-SO101-v0`. List the registered task and run a Newton zero-agent smoke test with:
 
 ```bash
 uv run isaaclab list_envs --show_presets
 uv run isaaclab zero_agent \
   --task Isaac-Planar-Pushing-SO101-v0 \
   --num_envs 16 \
-  --max_steps 300 \
+  --max_steps 650 \
   --visualizer newton
 ```
 
-The smoke test should show environments initialized at different phases of the vial pick-place sequence because the
-training reset dataset samples all phases.
+The smoke test should show the robot, puck, fixed visual goal, and desk. At 650 steps it also crosses the nominal
+600-step timeout and exercises the automatic robot and puck resets. The reward manager intentionally has no active
+terms while the pushing objective is being designed.
+
+The legacy `generate-so101-resets` and `view-so101-resets` vial tools remain in the source as migration references but
+currently fail immediately with a temporary-unavailability message. They will be replaced by the planar-pushing reset
+workflow.
 
 ## Project structure
 

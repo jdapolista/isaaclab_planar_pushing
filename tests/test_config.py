@@ -13,7 +13,7 @@ from pxr import Usd, UsdGeom, UsdPhysics
 from isaaclab_tasks.utils.hydra import resolve_presets
 
 import isaaclab_planar_pushing.tasks  # noqa: F401  (registers the tasks)
-from isaaclab_planar_pushing.assets import VIAL_USD
+from isaaclab_planar_pushing.tasks.planar_pushing import mdp
 from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo_cfg import (
     SO101PlanarPushingPPORunnerCfg,
 )
@@ -25,8 +25,6 @@ from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     SO101PlanarPushingEnvCfg,
     _remove_non_gripper_colliders,
 )
-from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
-from isaaclab_planar_pushing.utils import evaluation
 
 TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
 
@@ -54,40 +52,38 @@ def test_nominal_state_task():
     assert cfg.sim.dt == pytest.approx(1.0 / 120.0)
     assert cfg.episode_length_s == 20.0
     assert type(cfg.events) is EventsCfg
-    assert cfg.events.vial_material.mode == "startup"
-    assert cfg.events.reset_from_dataset.params["phase_weights"] == ALL_PHASES
+    assert cfg.events.reset_robot.func is mdp.reset_joints_to_default
+    assert cfg.events.reset_robot.params["asset_cfg"].name == "robot"
+    assert cfg.events.reset_puck.params["pose_range"] == {}
+    assert cfg.events.reset_puck.params["velocity_range"] == {}
     assert cfg.actions.arm_action.scale == pytest.approx(0.033)
     assert cfg.actions.gripper_action.scale == pytest.approx(0.02)
     assert cfg.scene.robot.init_state.pos == (-0.05, 0.0, 0.0)
     assert cfg.scene.robot.init_state.joint_pos["gripper"] == pytest.approx(PREGRASP_GRIPPER_POSITION)
     assert cfg.scene.robot.spawn.shoulder_response is None
     assert cfg.scene.robot.spawn.hide_camera_housing is False
-    assert cfg.scene.vial.spawn.usd_path == str(VIAL_USD)
-    assert cfg.scene.vial.spawn.randomize_diameters is False
+    assert not hasattr(cfg.scene, "vial")
+    assert not hasattr(cfg.scene, "rack")
     for name in ("support", "fixed_jaw_support", "moving_jaw_support"):
         assert getattr(cfg.scene, name) is None
-    assert cfg.rewards.jaw_support_force is None
-    assert cfg.rewards.approach_progress.params["height_offset"] == 0.0
-    assert cfg.rewards.joint_limits.weight < 0
+    assert vars(cfg.rewards) == {}
 
 
 def test_sim2real_state_task():
     cfg = _state("sim2real")
     assert cfg.episode_length_s == 30.0
     assert type(cfg.events) is Sim2RealEventsCfg
-    assert cfg.events.vial_material.mode == "reset"
-    assert cfg.events.vial_mass.mode == "reset"
-    # The dataset's held rows were generated with the base 5 mm lower, so sim2real trains from home only.
-    assert cfg.events.reset_from_dataset.params["phase_weights"] == CANONICAL_START
+    assert cfg.events.reset_robot.mode == "reset"
+    assert cfg.events.reset_puck.mode == "reset"
     assert cfg.actions.arm_action.scale["shoulder_lift"] == pytest.approx(0.12)
     assert cfg.actions.arm_action.scale["elbow_flex"] == pytest.approx(0.07)
     assert cfg.scene.robot.init_state.pos == (-0.05, 0.0, BASE_HEIGHT_CORRECTION)
     assert cfg.scene.robot.spawn.shoulder_response == (0.22, 0.1, 0.4)
-    assert cfg.scene.vial.spawn.randomize_diameters is True
     assert cfg.scene.support is not None
     assert cfg.scene.fixed_jaw_support.filter_prim_paths_expr == ["{ENV_REGEX_NS}/Desk", "{ENV_REGEX_NS}/Support"]
-    assert cfg.rewards.jaw_support_force is not None
-    assert cfg.rewards.approach_progress.params["height_offset"] == 0.008
+    assert cfg.events.jaw_material.mode == "reset"
+    assert cfg.events.support_material.mode == "reset"
+    assert vars(cfg.rewards) == {}
 
 
 def test_state_runner_observation_groups_exist():
@@ -97,27 +93,20 @@ def test_state_runner_observation_groups_exist():
 
 
 @pytest.mark.parametrize("presets", [(), ("sim2real",)])
-def test_play_uses_home_starts_and_pins_vial_only_without_sim2real(monkeypatch, presets):
-    monkeypatch.setattr(evaluation, "EXACT_EVALUATION_ACTIVE", True)
+def test_play_caps_parallel_environments(presets):
     cfg = _state(*presets)
     cfg.scene.num_envs = 1024
-    material = cfg.events.vial_material.params["static_friction_range"]
     cfg.play_mode()
-    assert cfg.scene.num_envs == 1024
-    assert cfg.events.reset_from_dataset.params["sequential"] is True
-    assert cfg.events.reset_from_dataset.params["phase_weights"] == CANONICAL_START
-    expected = material if presets else (0.7, 0.7)
-    assert cfg.events.vial_material.params["static_friction_range"] == expected
+    assert cfg.scene.num_envs == 16
 
 
-def test_reset_generator_uses_the_nominal_state_scene():
-    from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import _generator_env_cfg
+@pytest.mark.parametrize("entry_point_name", ["generate_main", "view_main"])
+def test_legacy_reset_tools_fail_before_argument_parsing(entry_point_name):
+    from isaaclab_planar_pushing.tasks.planar_pushing.reset import generator
 
-    cfg = _generator_env_cfg(8, "cpu", "newton_mjwarp")
-    assert cfg.scene.num_envs == 8
-    assert cfg.events.reset_from_dataset is None
-    assert cfg.events.vial_mass.params["mass_distribution_params"] == (0.02, 0.02)
-    assert cfg.rewards is None and cfg.terminations is None
+    entry_point = getattr(generator, entry_point_name)
+    with pytest.raises(RuntimeError, match="temporarily unavailable during the puck migration"):
+        entry_point(["--definitely-invalid"])
 
 
 def test_only_jaw_and_camera_mount_colliders_remain():

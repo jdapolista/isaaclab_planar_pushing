@@ -50,6 +50,9 @@ from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import (
     save_reset_dataset,
 )
 
+RESET_TOOLS_UNAVAILABLE = (
+    "SO-101 vial reset generation and viewing are temporarily unavailable during the puck migration."
+)
 TABLETOP_VIAL_POSITION_HALF_RANGE = (0.030, 0.040)
 
 
@@ -2145,8 +2148,14 @@ def _generator_env_cfg(num_envs: int, device: str, presets: str):
     return env_cfg
 
 
+def _raise_reset_tools_unavailable() -> None:
+    raise RuntimeError(RESET_TOOLS_UNAVAILABLE)
+
+
 def generate_main(argv: list[str] | None = None) -> int:
     """CLI entry point for reset generation."""
+    _raise_reset_tools_unavailable()
+
     from isaaclab.app import add_launcher_args, launch_simulation
 
     parser = argparse.ArgumentParser(description="Generate physics-validated SO-101 vial reset poses.")
@@ -2201,6 +2210,8 @@ def generate_main(argv: list[str] | None = None) -> int:
 
 def view_main(argv: list[str] | None = None) -> int:
     """Cycle a reset artifact in the Newton visualizer without a policy."""
+    _raise_reset_tools_unavailable()
+
     from isaaclab.app import add_launcher_args, launch_simulation
 
     parser = argparse.ArgumentParser(description="Cycle SO-101 reset poses in the Newton visualizer.")

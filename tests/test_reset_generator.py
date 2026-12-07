@@ -2,45 +2,44 @@
 # Modified in 2026 by JD Apolista for the isaaclab_planar_pushing project.
 # SPDX-License-Identifier: Apache-2.0
 
+import argparse
+
 import pytest
 import torch
 
-from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
-    GRASP_GRIPPER_POSITION,
-    PREGRASP_GRIPPER_POSITION,
-    RELEASE_GRIPPER_POSITION,
-    TABLETOP_VIAL_HEADING_RANGE,
-    WORKSHOP_INITIAL_JOINT_POSITION,
-)
-from isaaclab_planar_pushing.tasks.planar_pushing.mdp.task import RACK_CLEARANCE_HEIGHT, VIAL_REST_HEIGHT
 from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import (
-    PREGRASP_PROOF_DIFFICULTY,
-    TABLETOP_VIAL_POSITION_HALF_RANGE,
-    WORKSHOP_PREGRASP_JOINT_POSITION,
-    WORKSHOP_TASK_WAYPOINTS,
+    CANONICAL_PUCK_XY_HALF_RANGE,
     GeneratorCfg,
-    _represented_lift,
-    measured_lift_progress,
+    _build_parser,
+    _cfg_from_args,
+    _parse_args,
+    active_rollout_mask,
+    classify_push_phase,
+    consecutive_counts,
+    control_step_ratio,
+    is_control_boundary,
+    local_tcp_targets,
+    progress_geometry,
+    update_force_envelope,
+    view_main,
 )
-
-
-def test_pregrasp_resets_reach_the_grasp_transition():
-    assert 0.23 < PREGRASP_PROOF_DIFFICULTY < 0.24
 
 
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     (
         ({"seed": -1}, "seed"),
-        ({"home_heading_range": (0.5, -0.5)}, "home_heading_range"),
-        ({"approach_heading_range": (-4.0, 4.0)}, "approach_heading_range"),
-        ({"approach_heading_range": (float("nan"), 0.5)}, "approach_heading_range"),
-        ({"batch_size": 0}, "batch_size"),
-        ({"joint_noise": float("nan")}, "joint_noise"),
-        ({"contact_distance": 0.0}, "contact_distance"),
+        ({"rows_per_phase": 0}, "rows_per_phase"),
+        ({"batch_size": True}, "batch_size"),
+        ({"tcp_height": 0.0}, "tcp_height"),
+        ({"ik_noise_std": float("nan")}, "ik_noise_std"),
         ({"ik_joint_margin": -0.1}, "ik_joint_margin"),
-        ({"min_grasp_pad_alignment": float("nan")}, "min_grasp_pad_alignment"),
-        ({"vial_position_half_range": (0.03, float("inf"))}, "vial_position_half_range"),
+        ({"contact_force_threshold": 0.0}, "contact_force_threshold"),
+        ({"max_contact_force": 0.04}, "max_contact_force"),
+        ({"batch_size": 2, "max_attempts": 3}, "must cover"),
+        ({"early_progress": (0.4, 0.2)}, "early_progress"),
+        ({"late_progress": (0.3, 0.5)}, "nonoverlapping"),
+        ({"near_goal_progress": (float("nan"), 1.0)}, "near_goal_progress"),
     ),
 )
 def test_generator_config_rejects_invalid_values(kwargs, message):
@@ -48,70 +47,104 @@ def test_generator_config_rejects_invalid_values(kwargs, message):
         GeneratorCfg(**kwargs)
 
 
-def test_tabletop_reset_region_is_modest_but_requires_object_relative_reaching():
-    x_half_range, y_half_range = TABLETOP_VIAL_POSITION_HALF_RANGE
+def test_generator_defaults_are_small_canonical_feasibility_controls():
+    cfg = GeneratorCfg()
 
-    assert x_half_range == pytest.approx(0.030)
-    assert y_half_range == pytest.approx(0.040)
-    assert 0.03 <= 2.0 * x_half_range <= 0.08
-    assert 0.03 <= 2.0 * y_half_range <= 0.08
-    assert pytest.approx((-0.35, 0.35)) == TABLETOP_VIAL_HEADING_RANGE
-
-
-def test_gripper_commands_follow_real_robot_mapping():
-    assert GRASP_GRIPPER_POSITION < PREGRASP_GRIPPER_POSITION < RELEASE_GRIPPER_POSITION
-    assert len(WORKSHOP_PREGRASP_JOINT_POSITION) == 6
-    assert (
-        pytest.approx(
-            (-0.1221070742, -0.9066845838, 0.30178872072763707, 1.4797928525, -0.8044013083, PREGRASP_GRIPPER_POSITION)
-        )
-        == WORKSHOP_INITIAL_JOINT_POSITION
-    )
+    assert cfg.rows_per_phase == 128
+    assert cfg.batch_size < cfg.rows_per_phase
+    assert pytest.approx(0.010) == CANONICAL_PUCK_XY_HALF_RANGE
+    assert cfg.puck_xy_half_range == pytest.approx(0.010)
+    assert cfg.tcp_height == pytest.approx(0.055)
+    assert cfg.contact_force_threshold == pytest.approx(0.05)
+    assert cfg.max_attempts == 48
+    assert cfg.batch_size * cfg.max_attempts >= 3 * cfg.rows_per_phase
+    assert cfg.early_progress[1] < cfg.late_progress[0] < cfg.late_progress[1] < cfg.near_goal_progress[0]
 
 
-def test_real_robot_waypoints_cover_every_loaded_phase():
-    assert tuple(WORKSHOP_TASK_WAYPOINTS) == (3, 4, 5, 6, 7)
-    assert tuple(len(WORKSHOP_TASK_WAYPOINTS[phase]) for phase in (3, 4)) == (3, 3)
-    assert all(len(WORKSHOP_TASK_WAYPOINTS[phase]) == 3 for phase in (5, 6, 7))
-    assert all(len(waypoint) == 6 for segment in WORKSHOP_TASK_WAYPOINTS.values() for waypoint in segment)
-    assert all(
-        waypoint[-1] == pytest.approx(GRASP_GRIPPER_POSITION)
-        for phase in (3, 4, 5, 6)
-        for waypoint in WORKSHOP_TASK_WAYPOINTS[phase]
-    )
+def test_local_tcp_targets_do_not_include_clone_world_origins():
+    local_xy = torch.tensor([[0.20, 0.14], [0.20, 0.14]])
+    clone_origins = torch.tensor([[0.0, 0.0], [0.9, 0.0]])
+
+    targets = local_tcp_targets(local_xy, 0.055)
+
+    torch.testing.assert_close(targets, torch.tensor([[0.20, 0.14, 0.055], [0.20, 0.14, 0.055]]))
+    assert not torch.equal(targets[:, :2], local_xy + clone_origins)
 
 
-def test_generator_lift_history_matches_physical_clearance():
-    # Horizontal vials need their root one radius above the required lowest
-    # point. The rack frame starts 40 mm above world zero.
-    root_threshold = 0.040 + RACK_CLEARANCE_HEIGHT + 0.0177
-    vial_pose = torch.tensor(
-        [
-            [0.0, 0.0, root_threshold - 1.0e-4, 0.0, 2**-0.5, 0.0, 2**-0.5],
-            [0.0, 0.0, root_threshold + 1.0e-4, 0.0, 2**-0.5, 0.0, 2**-0.5],
-        ]
-    )
-    grasped = torch.ones(2, dtype=torch.bool)
-    rack_z = torch.full((2,), 0.040)
+def test_active_rollout_mask_freezes_completed_and_exhausted_clones():
+    valid = torch.tensor([True, True, True, False])
+    completed = torch.tensor([True, False, False, False])
+    travelled = torch.tensor([0.2, 0.4, 0.5, 0.1])
+    path_distance = torch.tensor([0.5, 0.5, 0.5, 0.5])
 
-    assert _represented_lift(3, vial_pose, rack_z, grasped).tolist() == [False, True]
-    assert _represented_lift(4, vial_pose, rack_z, grasped).tolist() == [True, True]
+    assert active_rollout_mask(valid, completed, travelled, path_distance).tolist() == [False, True, False, False]
 
 
-def test_lift_difficulty_uses_measured_motion_not_command_fraction():
-    initial = torch.tensor([0.052, 0.052, 0.052])
-    height = torch.tensor([0.052, 0.1045, 0.157])
+def test_consecutive_counts_match_resetting_success_predicate():
+    counts = torch.tensor([2, 2, 0])
+    predicate = torch.tensor([True, False, True])
 
-    assert torch.allclose(measured_lift_progress(height, initial), torch.tensor([0.0, 0.5, 1.0]))
+    assert consecutive_counts(counts, predicate).tolist() == [3, 0, 1]
 
 
-def test_insertion_and_release_resets_preserve_historical_lift():
-    vial_pose = torch.tensor([[0.0, 0.0, VIAL_REST_HEIGHT, 0.0, 0.0, 0.0, 1.0]])
-    rack_z = torch.tensor([0.040])
+def test_separate_five_sample_windows_never_form_ten_consecutive_samples():
+    count = torch.zeros(1, dtype=torch.long)
+    maximum = 0
+    for stable in [True] * 5 + [False] + [True] * 5:
+        count = consecutive_counts(count, torch.tensor([stable]))
+        maximum = max(maximum, int(count.item()))
 
-    assert _represented_lift(6, vial_pose, rack_z, torch.ones(1, dtype=torch.bool)).item()
-    assert _represented_lift(7, vial_pose, rack_z, torch.ones(1, dtype=torch.bool)).item()
-    assert not _represented_lift(7, vial_pose, rack_z, torch.zeros(1, dtype=torch.bool)).item()
+    assert maximum == 5
+    assert count.item() == 5
+
+
+def test_control_boundary_schedule_uses_derived_decimation():
+    ratio = control_step_ratio(1.0 / 30.0, 1.0 / 120.0)
+
+    assert ratio == 4
+    assert [step for step in range(1, 13) if is_control_boundary(step, ratio)] == [4, 8, 12]
+    with pytest.raises(ValueError, match="positive integer"):
+        control_step_ratio(0.03, 0.008)
+
+
+def test_force_envelope_checks_every_monitored_physics_frame():
+    maximum = torch.tensor([1.0, 2.0])
+    observed = torch.tensor([6.0, 100.0])
+    monitored = torch.tensor([True, False])
+
+    updated, rejected = update_force_envelope(maximum, observed, monitored, limit=5.0)
+
+    torch.testing.assert_close(updated, torch.tensor([6.0, 2.0]))
+    assert rejected.tolist() == [True, False]
+
+
+def test_progress_geometry_projects_and_measures_lateral_error():
+    start = torch.tensor([[0.20, 0.14], [0.0, 0.0]])
+    goal = torch.tensor([[0.10, 0.00], [2.0, 0.0]])
+    current = torch.tensor([[0.15, 0.07], [0.5, -0.2]])
+
+    progress, lateral = progress_geometry(start, goal, current)
+
+    torch.testing.assert_close(progress, torch.tensor([0.5, 0.25]))
+    torch.testing.assert_close(lateral, torch.tensor([0.0, 0.2]), atol=1.0e-6, rtol=0.0)
+
+
+def test_progress_geometry_rejects_degenerate_path():
+    with pytest.raises(ValueError, match="must differ"):
+        progress_geometry(torch.zeros(1, 2), torch.zeros(1, 2), torch.ones(1, 2))
+
+
+def test_phase_classification_has_stable_contact_and_disjoint_progress_bands():
+    cfg = GeneratorCfg()
+
+    assert classify_push_phase(0.0, False, cfg) is None
+    assert classify_push_phase(0.2, False, cfg, puck_displacement=0.02) == 3
+    assert classify_push_phase(0.0, True, cfg, puck_displacement=0.001) == 2
+    assert classify_push_phase(0.0, True, cfg, puck_displacement=0.02) is None
+    assert classify_push_phase(0.2, True, cfg, puck_displacement=0.02) == 3
+    assert classify_push_phase(0.5, True, cfg, puck_displacement=0.02) == 4
+    assert classify_push_phase(0.9, True, cfg, puck_displacement=0.02) == 5
+    assert classify_push_phase(0.4, True, cfg, puck_displacement=0.02) is None
 
 
 @pytest.mark.parametrize(
@@ -119,12 +152,36 @@ def test_insertion_and_release_resets_preserve_historical_lift():
     ((["presets=newton_mjwarp"], "newton_mjwarp"), (["--presets", "physx"], "physx"), ([], "newton_mjwarp")),
 )
 def test_reset_scripts_accept_the_isaaclab_presets_syntax(argv, expected):
-    import argparse
-
-    from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import _parse_args
-
     parser = argparse.ArgumentParser()
     parser.add_argument("--presets", default="newton_mjwarp")
+
     assert _parse_args(parser, argv).presets == expected
     with pytest.raises(SystemExit):
         _parse_args(parser, ["--bogus"])
+
+
+def test_cli_builds_valid_one_rollout_feasibility_config(tmp_path):
+    args = _parse_args(
+        _build_parser(launcher=False),
+        [
+            "--output",
+            str(tmp_path / "spike.pt"),
+            "--rows-per-phase=1",
+            "--batch-size=1",
+            "--tcp-height=0.047",
+            "--max-attempts=1",
+            "presets=newton_mjwarp",
+        ],
+    )
+    cfg = _cfg_from_args(args)
+
+    assert cfg.output == tmp_path / "spike.pt"
+    assert cfg.rows_per_phase == cfg.batch_size == 1
+    assert cfg.tcp_height == pytest.approx(0.047)
+    assert cfg.max_attempts == 1
+    assert args.presets == "newton_mjwarp"
+
+
+def test_viewer_clearly_waits_for_bundled_artifact(capsys):
+    assert view_main([]) == 0
+    assert "awaits the validated bundled six-phase artifact" in capsys.readouterr().out

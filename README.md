@@ -7,8 +7,9 @@ state-teacher baseline ported from `IsaacLabTutorial` `origin/main` commit
 `917689a8876cfc154ab0216d5f378622ab9d1322`. Its current runtime skeleton contains the SO-101, a dynamic puck, a fixed
 visual goal, and the desk. Its actor and critic receive robot state plus puck position, puck velocity, puck-to-goal
 displacement, three-dimensional jaw-on-puck contact force, and a contact flag. It uses nominal robot and puck resets,
-zero reward terms, and five arm-joint actions with a fixed closed gripper. Pushing rewards, curriculum resets, and
-success evaluation are not implemented yet.
+five arm-joint actions with a fixed closed gripper, and minimal-hybrid shaping: behind-puck progress, positive
+puck-to-goal proximity, stable success, puck-loss penalties, and light regularization. Phase-balanced resets and the
+100-episode canonical-start evaluator are not implemented yet.
 
 
 ## Installation
@@ -47,8 +48,8 @@ uv run isaaclab zero_agent \
 ```
 
 The smoke test should show the robot, puck, fixed visual goal, and desk. At 650 steps it also crosses the nominal
-600-step timeout and exercises the automatic robot and puck resets. The reward manager intentionally has no active
-terms while the pushing objective is being designed.
+600-step timeout and exercises the automatic robot and puck resets. The active minimal-hybrid reward design is tracked
+in [`docs/reward-decisions.md`](docs/reward-decisions.md).
 
 The legacy `generate-so101-resets` and `view-so101-resets` vial tools remain in the source as migration references but
 currently fail immediately with a temporary-unavailability message. They will be replaced by the planar-pushing reset

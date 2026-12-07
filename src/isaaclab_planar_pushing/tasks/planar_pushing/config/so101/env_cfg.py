@@ -21,6 +21,7 @@ from isaaclab.envs.mdp.actions.actions_cfg import RelativeJointPositionActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.physics import PhysicsEvent, PhysicsManager, PhysxAutoCfg
@@ -51,6 +52,13 @@ PUCK_INITIAL_POSITION = (0.20, 0.14, 0.045)
 GOAL_RADIUS = 0.040
 GOAL_HEIGHT = 0.001
 GOAL_POSITION = (0.10, 0.00, 0.0355)
+PUCK_SUCCESS_TOLERANCE = GOAL_RADIUS - PUCK_RADIUS
+# Desk footprint after its +90 degree rotation, inset by the puck radius so the complete puck remains supported.
+PUCK_IN_BOUNDS_RANGE = {
+    "x": (-0.2122, 0.6522),
+    "y": (-0.47792, 0.47792),
+    "z": (0.025, 0.20),
+}
 
 JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 ARM_JOINTS = JOINTS[:-1]
@@ -726,11 +734,43 @@ class Sim2RealEventsCfg(EventsCfg):
 
 @configclass
 class RewardsCfg:
-    """Empty reward configuration while the puck reward design is deferred."""
+    """Minimal hybrid: behind-puck progress, positive goal shaping, terminal outcomes, and light regularization."""
+
+    behind_puck_progress = RewTerm(
+        func=mdp.behind_puck_progress,
+        weight=1.0,
+        params={
+            "goal_position": GOAL_POSITION,
+            "behind_offset": 0.05,
+            "scale": 0.01,
+        },
+    )
+    puck_goal_proximity = RewTerm(
+        func=mdp.puck_goal_proximity,
+        weight=0.1,
+        params={"goal_position": GOAL_POSITION, "std": 0.10},
+    )
+    success = RewTerm(func=mdp.termination_term, weight=200.0, params={"term_name": "success"})
+    puck_lost = RewTerm(func=mdp.termination_term, weight=-50.0, params={"term_name": "puck_out_of_bounds"})
+    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.002)
+    joint_limits = RewTerm(func=mdp.joint_pos_limits, weight=-1.0)
 
 
 @configclass
 class TerminationsCfg:
+    success = DoneTerm(
+        func=mdp.puck_goal_success,
+        params={
+            "goal_position": GOAL_POSITION,
+            "tolerance": PUCK_SUCCESS_TOLERANCE,
+            "max_speed": 0.05,
+            "stable_steps": 10,
+        },
+    )
+    puck_out_of_bounds = DoneTerm(
+        func=mdp.out_of_bound,
+        params={"asset_cfg": SceneEntityCfg("puck"), "in_bound_range": PUCK_IN_BOUNDS_RANGE},
+    )
     unstable_robot = DoneTerm(func=mdp.abnormal_robot_state)
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
 
@@ -764,7 +804,7 @@ class PhysicsCfg(PresetCfg):
 
 @configclass
 class SO101PlanarPushingEnvCfg(ManagerBasedRLEnvCfg):
-    """Temporary robot-and-puck runtime skeleton for planar pushing."""
+    """State-teacher planar pushing with minimal hybrid shaping and canonical resets."""
 
     scene: SO101SceneCfg = SO101SceneCfg(num_envs=4096, env_spacing=0.9, replicate_physics=True)
     actions: ActionsCfg = ActionsCfg()

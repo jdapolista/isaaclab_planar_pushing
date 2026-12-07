@@ -5,6 +5,8 @@
 __all__ = [
     "ResetFromDataset",
     "approach_progress",
+    "behind_puck_progress",
+    "behind_puck_target_w",
     "encoder_joint_pos",
     "encoder_joint_target",
     "held_goal",
@@ -20,6 +22,7 @@ __all__ = [
     "reset_joints_to_default",
     "randomize_wrist_camera_mount",
     "success",
+    "termination_term",
     "vial_dropped",
     "vial_in_rack_frame",
     "wrist_rgb",
@@ -27,6 +30,9 @@ __all__ = [
     "body_state_b",
     "out_of_bound",
     "puck_position_b",
+    "puck_goal_distance",
+    "puck_goal_proximity",
+    "puck_goal_success",
     "puck_linear_velocity_b",
     "puck_goal_displacement_b",
     "puck_jaw_contact_force_b",
@@ -59,5 +65,15 @@ from .observations import (
     vial_in_rack_frame,
     wrist_rgb,
 )
-from .rewards import approach_progress, held_goal, jaw_support_force, milestones, success
-from .terminations import placement_success, vial_dropped
+from .rewards import (
+    approach_progress,
+    behind_puck_progress,
+    held_goal,
+    jaw_support_force,
+    milestones,
+    puck_goal_proximity,
+    success,
+    termination_term,
+)
+from .task import behind_puck_target_w, puck_goal_distance
+from .terminations import placement_success, puck_goal_success, vial_dropped

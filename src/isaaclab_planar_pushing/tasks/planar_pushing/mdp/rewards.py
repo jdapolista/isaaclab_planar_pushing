@@ -15,13 +15,63 @@ from isaaclab.managers import ManagerTermBase, RewardTermCfg
 
 from .geometry import hole_relative_positions, symmetric_axial_keypoint_error
 from .progress import placement_progress
-from .task import VIAL_AXIS_MAX, VIAL_AXIS_MIN, contact_force, grasp_center_w, vial_grasp_point_w, vial_in_rack
+from .task import (
+    VIAL_AXIS_MAX,
+    VIAL_AXIS_MIN,
+    behind_puck_target_w,
+    contact_force,
+    grasp_center_w,
+    puck_goal_distance,
+    vial_grasp_point_w,
+    vial_in_rack,
+)
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
 HELD_INSERTION_TARGET = (0.0, 0.0, 0.060)
 """Rack-local hole-relative root position at the end of a held insertion; gravity finishes the travel."""
+
+
+class behind_puck_progress(ManagerTermBase):
+    """Reward the exact decrease in distance to a moving target behind the puck.
+
+    The target lies opposite the fixed goal along the puck-goal line. With no transition clipping or stage gate, this
+    is a true difference of potentials: a closed state cycle has zero cumulative raw reward.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self.previous_distance = torch.full((self.num_envs,), float("nan"), device=self.device)
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        self.previous_distance[slice(None) if env_ids is None else env_ids] = float("nan")
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        goal_position: tuple[float, float, float],
+        behind_offset: float = 0.05,
+        scale: float = 0.01,
+    ) -> torch.Tensor:
+        target_xy_w = behind_puck_target_w(env, goal_position, behind_offset)
+        pusher_xy_w = grasp_center_w(env)[:, :2]
+        distance = torch.linalg.vector_norm(pusher_xy_w - target_xy_w, dim=-1)
+        progress = ((self.previous_distance - distance) / scale).nan_to_num(0.0)
+        self.previous_distance = distance
+        return progress
+
+
+def puck_goal_proximity(
+    env: ManagerBasedRLEnv, goal_position: tuple[float, float, float], std: float = 0.10
+) -> torch.Tensor:
+    """Positive dense shaping that approaches one as the puck center approaches the fixed goal."""
+    return torch.exp(-puck_goal_distance(env, goal_position) / std)
+
+
+def termination_term(env: ManagerBasedRLEnv, term_name: str) -> torch.Tensor:
+    """Return one exact termination flag, including when it coincides with a timeout."""
+    return env.termination_manager.get_term(term_name).float()
 
 
 class approach_progress(ManagerTermBase):

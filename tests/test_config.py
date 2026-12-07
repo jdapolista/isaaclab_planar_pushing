@@ -72,7 +72,7 @@ def test_nominal_state_task():
     assert not hasattr(cfg.scene, "rack")
     for name in ("support", "fixed_jaw_support", "moving_jaw_support"):
         assert getattr(cfg.scene, name) is None
-    assert vars(cfg.rewards) == {}
+    assert cfg.rewards.behind_puck_progress.weight == pytest.approx(1.0)
 
 
 def test_sim2real_state_task():
@@ -89,7 +89,7 @@ def test_sim2real_state_task():
     assert cfg.scene.fixed_jaw_support.filter_prim_paths_expr == ["{ENV_REGEX_NS}/Desk", "{ENV_REGEX_NS}/Support"]
     assert cfg.events.jaw_material.mode == "reset"
     assert cfg.events.support_material.mode == "reset"
-    assert vars(cfg.rewards) == {}
+    assert cfg.rewards.behind_puck_progress.weight == pytest.approx(1.0)
 
 
 def test_state_runner_observation_groups_exist():

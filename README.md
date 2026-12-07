@@ -6,7 +6,7 @@ The `feature/planar-pushing` branch is being converted incrementally from the ve
 state-teacher baseline ported from `IsaacLabTutorial` `origin/main` commit
 `917689a8876cfc154ab0216d5f378622ab9d1322`. Its current runtime skeleton contains the SO-101, a dynamic puck, a fixed
 visual goal, and the desk. It uses robot-only state observations, nominal robot and puck resets, zero reward terms, and
-temporary six-joint actions. Puck observations, fixed-gripper actions, pushing rewards, curriculum resets, and success
+five arm-joint actions with a fixed closed gripper. Puck observations, pushing rewards, curriculum resets, and success
 evaluation are not implemented yet.
 
 

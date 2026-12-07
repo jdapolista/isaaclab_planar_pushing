@@ -19,7 +19,10 @@ from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo
 )
 from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     BASE_HEIGHT_CORRECTION,
+    GRASP_GRIPPER_POSITION,
+    PLANAR_PUSHING_INITIAL_JOINT_POSITION,
     PREGRASP_GRIPPER_POSITION,
+    WORKSHOP_INITIAL_JOINT_POSITION,
     EventsCfg,
     Sim2RealEventsCfg,
     SO101PlanarPushingEnvCfg,
@@ -57,9 +60,12 @@ def test_nominal_state_task():
     assert cfg.events.reset_puck.params["pose_range"] == {}
     assert cfg.events.reset_puck.params["velocity_range"] == {}
     assert cfg.actions.arm_action.scale == pytest.approx(0.033)
-    assert cfg.actions.gripper_action.scale == pytest.approx(0.02)
+    assert not hasattr(cfg.actions, "gripper_action")
     assert cfg.scene.robot.init_state.pos == (-0.05, 0.0, 0.0)
-    assert cfg.scene.robot.init_state.joint_pos["gripper"] == pytest.approx(PREGRASP_GRIPPER_POSITION)
+    assert cfg.scene.robot.init_state.joint_pos["gripper"] == pytest.approx(GRASP_GRIPPER_POSITION)
+    assert WORKSHOP_INITIAL_JOINT_POSITION[-1] == pytest.approx(PREGRASP_GRIPPER_POSITION)
+    assert PLANAR_PUSHING_INITIAL_JOINT_POSITION[:-1] == WORKSHOP_INITIAL_JOINT_POSITION[:-1]
+    assert PLANAR_PUSHING_INITIAL_JOINT_POSITION[-1] == pytest.approx(GRASP_GRIPPER_POSITION)
     assert cfg.scene.robot.spawn.shoulder_response is None
     assert cfg.scene.robot.spawn.hide_camera_housing is False
     assert not hasattr(cfg.scene, "vial")

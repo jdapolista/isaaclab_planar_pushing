@@ -62,6 +62,7 @@ PREGRASP_GRIPPER_POSITION = math.radians(14.64)
 GRASP_GRIPPER_POSITION = math.radians(-8.9)
 RELEASE_GRIPPER_POSITION = math.radians(36.97)
 
+# Preserve the pregrasp home used by the dormant vial reset data and generator.
 WORKSHOP_INITIAL_JOINT_POSITION = (
     -0.1221070742,
     -0.9066845838,
@@ -70,6 +71,9 @@ WORKSHOP_INITIAL_JOINT_POSITION = (
     -0.8044013083,
     PREGRASP_GRIPPER_POSITION,
 )
+
+# The planar task holds the gripper closed while the policy controls only the five arm joints.
+PLANAR_PUSHING_INITIAL_JOINT_POSITION = (*WORKSHOP_INITIAL_JOINT_POSITION[:-1], GRASP_GRIPPER_POSITION)
 
 # The sim2real preset seats the robot base on the 35 mm tabletop, as on the real robot.
 BASE_SEATING_Z = 0.030081447775408447
@@ -465,7 +469,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
             pos=preset(default=(-0.05, 0.0, 0.0), sim2real=(-0.05, 0.0, BASE_HEIGHT_CORRECTION)),
             # +90 degrees about world Z (XYZW).
             rot=(0.0, 0.0, 0.7071068, 0.7071068),
-            joint_pos=dict(zip(JOINTS, WORKSHOP_INITIAL_JOINT_POSITION, strict=True)),
+            joint_pos=dict(zip(JOINTS, PLANAR_PUSHING_INITIAL_JOINT_POSITION, strict=True)),
         ),
         soft_joint_pos_limit_factor=0.98,
     )
@@ -487,7 +491,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=PUCK_INITIAL_POSITION),
     )
-    # Asset is just to load it in, rigid allows for velocities
+    # Visual-only target: no rigid body, mass, or collision properties.
     goal_marker = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/GoalMarker",
         spawn=sim_utils.CylinderCfg(
@@ -541,7 +545,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
 
 @configclass
 class ActionsCfg:
-    """Joint targets relative to the measured position, matching the real SO-101 position interface."""
+    """Five arm-joint targets; the gripper remains at its closed reset target."""
 
     arm_action = RelativeJointPositionActionCfg(
         asset_name="robot",
@@ -558,13 +562,6 @@ class ActionsCfg:
                 "wrist_roll": 0.033,
             },
         ),
-        use_zero_offset=True,
-    )
-    gripper_action = RelativeJointPositionActionCfg(
-        asset_name="robot",
-        joint_names=["gripper"],
-        # Avoid opening a grasp rapidly from a small policy bias.
-        scale=0.02,
         use_zero_offset=True,
     )
 

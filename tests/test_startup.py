@@ -22,7 +22,7 @@ def test_task_config_does_not_load_usd_before_runtime():
                 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
                 load_external_tasks()
-                load_cfg_from_registry("Isaac-Place-Vial-SO101-Baseline-v0", "env_cfg_entry_point")
+                load_cfg_from_registry("Isaac-Planar-Pushing-SO101-v0", "env_cfg_entry_point")
                 assert "pxr" not in sys.modules, "Task configuration loaded OpenUSD before runtime startup"
                 """
             ),

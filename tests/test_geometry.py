@@ -6,7 +6,7 @@ import math
 
 import torch
 
-from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import (
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import (
     cylinder_lowest_offset,
     inside_bounds,
     rack_local_position,
@@ -78,7 +78,7 @@ def test_axial_keypoint_error_penalizes_translation_and_tilt_but_not_yaw():
 
 
 def test_tabletop_overlap_uses_vial_extent_and_rack_frame():
-    from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import tabletop_vial_overlaps_rack
+    from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import tabletop_vial_overlaps_rack
 
     half = math.sqrt(0.5)
     poses = torch.tensor([[0.2, 0.02, 0.05, 0, half, 0, half], [0.2, 0.04, 0.05, 0, half, 0, half]])

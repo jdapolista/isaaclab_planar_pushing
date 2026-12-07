@@ -42,8 +42,8 @@ from isaaclab_tasks.utils import PresetCfg, preset
 from isaaclab_assets.robots import so101
 
 from isaaclab_planar_pushing.assets import DESK_USD, RACK_USD, RESET_DATASET, VIAL_USD
-from isaaclab_planar_pushing.tasks.place_vial import mdp
-from isaaclab_planar_pushing.tasks.place_vial.reset.curriculum import ALL_PHASES, CANONICAL_START
+from isaaclab_planar_pushing.tasks.planar_pushing import mdp
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
 
 JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 ARM_JOINTS = JOINTS[:-1]
@@ -783,8 +783,8 @@ class PhysicsCfg(PresetCfg):
 
 
 @configclass
-class SO101VialEnvCfg(ManagerBasedRLEnvCfg):
-    """State task trained from physics-validated reset poses."""
+class SO101PlanarPushingEnvCfg(ManagerBasedRLEnvCfg):
+    """Planar-pushing state task temporarily retaining physics-validated vial behavior."""
 
     scene: SO101SceneCfg = SO101SceneCfg(num_envs=4096, env_spacing=0.9, replicate_physics=True)
     actions: ActionsCfg = ActionsCfg()

@@ -27,8 +27,8 @@ dependencies = [
 isaaclab_planar_pushing = "isaaclab_planar_pushing.tasks"
 
 [project.scripts]
-generate-so101-resets = "isaaclab_planar_pushing.tasks.place_vial.reset.generator:generate_main"
-view-so101-resets = "isaaclab_planar_pushing.tasks.place_vial.reset.generator:view_main"
+generate-so101-resets = "isaaclab_planar_pushing.tasks.planar_pushing.reset.generator:generate_main"
+view-so101-resets = "isaaclab_planar_pushing.tasks.planar_pushing.reset.generator:view_main"
 
 [project.optional-dependencies]
 leapp = ["leapp==0.7.2"]

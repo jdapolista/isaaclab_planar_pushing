@@ -4,7 +4,7 @@
 
 import torch
 
-from isaaclab_planar_pushing.tasks.place_vial.mdp.progress import PlacementProgress
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.progress import PlacementProgress
 
 T = torch.tensor([True])
 F = torch.tensor([False])

@@ -10,11 +10,15 @@ import pytest
 import torch
 
 from isaaclab_planar_pushing.assets import RESET_DATASET
-from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import WORKSHOP_INITIAL_JOINT_POSITION
-from isaaclab_planar_pushing.tasks.place_vial.mdp.events import phase_balanced_row_weights
-from isaaclab_planar_pushing.tasks.place_vial.reset import dataset as reset_dataset
-from isaaclab_planar_pushing.tasks.place_vial.reset.curriculum import ALL_PHASES, CANONICAL_START
-from isaaclab_planar_pushing.tasks.place_vial.reset.dataset import PHASE_NAMES, load_reset_dataset, save_reset_dataset
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import WORKSHOP_INITIAL_JOINT_POSITION
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.events import phase_balanced_row_weights
+from isaaclab_planar_pushing.tasks.planar_pushing.reset import dataset as reset_dataset
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import (
+    PHASE_NAMES,
+    load_reset_dataset,
+    save_reset_dataset,
+)
 
 
 def _states(rows: int = 8) -> dict[str, torch.Tensor]:
@@ -158,8 +162,8 @@ def test_home_jitter_preserves_clearance_and_non_home_rows():
 
     from isaaclab.managers import EventTermCfg
 
-    from isaaclab_planar_pushing.tasks.place_vial.mdp.events import ResetFromDataset
-    from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import tabletop_vial_overlaps_rack
+    from isaaclab_planar_pushing.tasks.planar_pushing.mdp.events import ResetFromDataset
+    from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import tabletop_vial_overlaps_rack
 
     class Scene(dict):
         pass

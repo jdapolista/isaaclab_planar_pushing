@@ -9,7 +9,7 @@ import gymnasium as gym
 
 import isaaclab_planar_pushing.tasks  # noqa: F401
 
-TASK_ID = "Isaac-Place-Vial-SO101-Baseline-v0"
+TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
 
 
 def test_baseline_task_registration():
@@ -17,9 +17,9 @@ def test_baseline_task_registration():
 
     assert spec.entry_point == "isaaclab.envs:ManagerBasedRLEnv"
     assert spec.kwargs["env_cfg_entry_point"] == (
-        "isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg:SO101VialEnvCfg"
+        "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg:SO101PlanarPushingEnvCfg"
     )
     assert spec.kwargs["rsl_rl_cfg_entry_point"] == (
-        "isaaclab_planar_pushing.tasks.place_vial.config.so101.agents.rsl_rl_ppo_cfg:SO101StatePPORunnerCfg"
+        "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo_cfg:SO101PlanarPushingPPORunnerCfg"
     )
     assert spec.kwargs["default_agent"] == "rsl_rl"

@@ -76,7 +76,7 @@ def test_success_hole_centers_match_the_physical_rack_openings():
     import torch
     from pxr import Usd, UsdGeom
 
-    from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import RACK_HOLE_CENTERS
+    from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import RACK_HOLE_CENTERS
 
     stage = Usd.Stage.Open(str(RACK_USD))
     bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["guide"], False, True)

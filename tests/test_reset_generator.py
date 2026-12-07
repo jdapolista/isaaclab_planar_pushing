@@ -5,15 +5,15 @@
 import pytest
 import torch
 
-from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import (
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     GRASP_GRIPPER_POSITION,
     PREGRASP_GRIPPER_POSITION,
     RELEASE_GRIPPER_POSITION,
     TABLETOP_VIAL_HEADING_RANGE,
     WORKSHOP_INITIAL_JOINT_POSITION,
 )
-from isaaclab_planar_pushing.tasks.place_vial.mdp.task import RACK_CLEARANCE_HEIGHT, VIAL_REST_HEIGHT
-from isaaclab_planar_pushing.tasks.place_vial.reset.generator import (
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.task import RACK_CLEARANCE_HEIGHT, VIAL_REST_HEIGHT
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import (
     PREGRASP_PROOF_DIFFICULTY,
     TABLETOP_VIAL_POSITION_HALF_RANGE,
     WORKSHOP_PREGRASP_JOINT_POSITION,
@@ -121,7 +121,7 @@ def test_insertion_and_release_resets_preserve_historical_lift():
 def test_reset_scripts_accept_the_isaaclab_presets_syntax(argv, expected):
     import argparse
 
-    from isaaclab_planar_pushing.tasks.place_vial.reset.generator import _parse_args
+    from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import _parse_args
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--presets", default="newton_mjwarp")

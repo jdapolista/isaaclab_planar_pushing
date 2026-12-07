@@ -14,7 +14,7 @@ import torch
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 from isaaclab.utils.math import combine_frame_transforms, quat_from_euler_xyz, quat_mul, subtract_frame_transforms
 
-from isaaclab_planar_pushing.tasks.place_vial.reset.dataset import load_reset_dataset
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import load_reset_dataset
 
 from .geometry import tabletop_vial_overlaps_rack
 

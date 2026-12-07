@@ -14,7 +14,7 @@ from pathlib import Path
 import torch
 
 from isaaclab_planar_pushing.assets import RESET_DATASET
-from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import (
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     GRASP_GRIPPER_POSITION,
     PREGRASP_GRIPPER_POSITION,
     RELEASE_GRIPPER_POSITION,
@@ -22,9 +22,9 @@ from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import (
     TABLETOP_VIAL_POSITION,
     WORKSHOP_INITIAL_JOINT_POSITION,
 )
-from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import hole_relative_positions, inside_bounds
-from isaaclab_planar_pushing.tasks.place_vial.mdp.observations import jaw_contact_flags as contact_state
-from isaaclab_planar_pushing.tasks.place_vial.mdp.task import (
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import hole_relative_positions, inside_bounds
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.observations import jaw_contact_flags as contact_state
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.task import (
     HARD_RACK_IMPACT_FORCE,
     RACK_CLEARANCE_HEIGHT,
     RACK_RIM_HEIGHT,
@@ -43,8 +43,12 @@ from isaaclab_planar_pushing.tasks.place_vial.mdp.task import (
     vial_in_rack,
     vial_upright,
 )
-from isaaclab_planar_pushing.tasks.place_vial.mdp.task import contact_force as _contact_magnitude
-from isaaclab_planar_pushing.tasks.place_vial.reset.dataset import PHASE_NAMES, load_reset_dataset, save_reset_dataset
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.task import contact_force as _contact_magnitude
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import (
+    PHASE_NAMES,
+    load_reset_dataset,
+    save_reset_dataset,
+)
 
 TABLETOP_VIAL_POSITION_HALF_RANGE = (0.030, 0.040)
 
@@ -265,7 +269,7 @@ def _represented_lift(
     represented_grasp: torch.Tensor,
 ) -> torch.Tensor:
     """Seed lift history only after the vial physically cleared the rack."""
-    from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import cylinder_lowest_offset, quat_rotate_xyzw
+    from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import cylinder_lowest_offset, quat_rotate_xyzw
 
     axis = quat_rotate_xyzw(
         vial_pose[:, 3:7],
@@ -453,7 +457,7 @@ class _Generator:
         """Rotate a grasped, lifted vial toward a reachable upright pose through slow joint interpolation."""
         from isaaclab.utils.math import quat_apply, quat_from_angle_axis, quat_mul
 
-        from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import vertical_alignment
+        from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import vertical_alignment
 
         start_pose = torch.cat(
             (
@@ -572,7 +576,7 @@ class _Generator:
             quat_mul,
         )
 
-        from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import cylinder_lowest_offset
+        from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import cylinder_lowest_offset
 
         if move_mask is None:
             move_mask = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
@@ -643,7 +647,7 @@ class _Generator:
                 self.candidate_diagnostics[f"{label}_ik_rate"] = float(waypoint_valid[terminal].float().mean())
                 self.candidate_diagnostics[f"{label}_reached_rate"] = float(reached_waypoint[terminal].float().mean())
         if bool(terminal.any()):
-            from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import vertical_alignment
+            from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import vertical_alignment
 
             self.candidate_diagnostics["pivot_terminal_ik_rate"] = float(reached_waypoint[terminal].float().mean())
             self.candidate_diagnostics["pivot_terminal_alignment_mean"] = float(
@@ -839,7 +843,7 @@ class _Generator:
         stop_when_upright: bool = False,
     ) -> torch.Tensor:
         """Translate a loaded grasp through measured Cartesian waypoints."""
-        from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import vertical_alignment
+        from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import vertical_alignment
 
         if move_mask is None:
             move_mask = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
@@ -1115,7 +1119,7 @@ class _Generator:
 
     def _regrasp_upright_vial(self, target: torch.Tensor, terminal: torch.Tensor) -> torch.Tensor:
         """Open and physically regrasp terminal upright pivot candidates."""
-        from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import vertical_alignment
+        from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import vertical_alignment
 
         alignment = vertical_alignment(_tensor(self.vial.data.root_quat_w))
         speed = torch.linalg.vector_norm(_tensor(self.vial.data.root_lin_vel_w), dim=-1)
@@ -1958,7 +1962,7 @@ class _Generator:
                     )
                 if phase == 4:
                     # Only near-upright reorientation rows may seed transport.
-                    from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import vertical_alignment
+                    from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import vertical_alignment
 
                     terminal &= vertical_alignment(_tensor(self.vial.data.root_quat_w)) > _HELD_INSERTION_ALIGNMENT
                 self._append_seed_bank(seed_name, terminal, target)
@@ -2128,9 +2132,9 @@ def _generator_env_cfg(num_envs: int, device: str, presets: str):
     """The nominal state task, driven directly: no dataset resets, rewards, terminations or vial randomization."""
     from isaaclab_tasks.utils.hydra import resolve_presets
 
-    from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import SO101VialEnvCfg
+    from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import SO101PlanarPushingEnvCfg
 
-    env_cfg = resolve_presets(SO101VialEnvCfg(), presets.split(","))
+    env_cfg = resolve_presets(SO101PlanarPushingEnvCfg(), presets.split(","))
     env_cfg.scene.num_envs = num_envs
     env_cfg.sim.device = device
     env_cfg.events.reset_from_dataset = None

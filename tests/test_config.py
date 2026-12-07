@@ -14,23 +14,25 @@ from isaaclab_tasks.utils.hydra import resolve_presets
 
 import isaaclab_planar_pushing.tasks  # noqa: F401  (registers the tasks)
 from isaaclab_planar_pushing.assets import VIAL_USD
-from isaaclab_planar_pushing.tasks.place_vial.config.so101.agents.rsl_rl_ppo_cfg import SO101StatePPORunnerCfg
-from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import (
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo_cfg import (
+    SO101PlanarPushingPPORunnerCfg,
+)
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     BASE_HEIGHT_CORRECTION,
     PREGRASP_GRIPPER_POSITION,
     EventsCfg,
     Sim2RealEventsCfg,
-    SO101VialEnvCfg,
+    SO101PlanarPushingEnvCfg,
     _remove_non_gripper_colliders,
 )
-from isaaclab_planar_pushing.tasks.place_vial.reset.curriculum import ALL_PHASES, CANONICAL_START
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
 from isaaclab_planar_pushing.utils import evaluation
 
-TASK_ID = "Isaac-Place-Vial-SO101-Baseline-v0"
+TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
 
 
 def _state(*presets):
-    return resolve_presets(SO101VialEnvCfg(), ["newton_mjwarp", *presets])
+    return resolve_presets(SO101PlanarPushingEnvCfg(), ["newton_mjwarp", *presets])
 
 
 def test_only_baseline_task_is_registered_with_state_rsl_rl_entry_point():
@@ -41,8 +43,8 @@ def test_only_baseline_task_is_registered_with_state_rsl_rl_entry_point():
     )
     assert ids == [TASK_ID]
     state = gym.spec(TASK_ID).kwargs
-    assert state["env_cfg_entry_point"].endswith("env_cfg:SO101VialEnvCfg")
-    assert state["rsl_rl_cfg_entry_point"].endswith("rsl_rl_ppo_cfg:SO101StatePPORunnerCfg")
+    assert state["env_cfg_entry_point"].endswith("env_cfg:SO101PlanarPushingEnvCfg")
+    assert state["rsl_rl_cfg_entry_point"].endswith("rsl_rl_ppo_cfg:SO101PlanarPushingPPORunnerCfg")
 
 
 def test_nominal_state_task():
@@ -90,7 +92,7 @@ def test_sim2real_state_task():
 
 def test_state_runner_observation_groups_exist():
     state = _state()
-    for groups in SO101StatePPORunnerCfg().obs_groups.values():
+    for groups in SO101PlanarPushingPPORunnerCfg().obs_groups.values():
         assert all(hasattr(state.observations, group) for group in groups)
 
 
@@ -109,7 +111,7 @@ def test_play_uses_home_starts_and_pins_vial_only_without_sim2real(monkeypatch, 
 
 
 def test_reset_generator_uses_the_nominal_state_scene():
-    from isaaclab_planar_pushing.tasks.place_vial.reset.generator import _generator_env_cfg
+    from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import _generator_env_cfg
 
     cfg = _generator_env_cfg(8, "cpu", "newton_mjwarp")
     assert cfg.scene.num_envs == 8
@@ -139,7 +141,7 @@ def test_only_jaw_and_camera_mount_colliders_remain():
 
 
 def test_rolling_resistance_only_enables_support_contacts():
-    from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import configure_support_rolling_contacts
+    from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import configure_support_rolling_contacts
 
     builder = SimpleNamespace(
         shape_label=[

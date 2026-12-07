@@ -2,7 +2,7 @@
 # Modified in 2026 by JD Apolista for the isaaclab_planar_pushing project.
 # SPDX-License-Identifier: Apache-2.0
 
-"""RSL-RL PPO configuration for the state teacher."""
+"""RSL-RL PPO configuration for the planar-pushing state teacher."""
 
 from isaaclab.utils.configclass import configclass
 
@@ -10,14 +10,14 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 
 
 @configclass
-class SO101StatePPORunnerCfg(RslRlOnPolicyRunnerCfg):
-    """State teacher: fully observed actor, privileged critic."""
+class SO101PlanarPushingPPORunnerCfg(RslRlOnPolicyRunnerCfg):
+    """Planar-pushing state teacher retaining the vial baseline actor and critic setup."""
 
     seed = 42
     num_steps_per_env = 64
     max_iterations = 800
     save_interval = 50
-    experiment_name = "so101_vial_state"
+    experiment_name = "so101_planar_pushing_state"
     run_name = ""
     obs_groups = {"actor": ["policy"], "critic": ["critic"]}
     clip_actions = 1.0

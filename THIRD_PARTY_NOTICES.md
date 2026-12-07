@@ -6,12 +6,12 @@ The temporary vial baseline derives from [IsaacLabTutorial](https://github.com/i
 
 Derived code is under:
 
-- `src/isaaclab_planar_pushing/tasks/place_vial/`
+- `src/isaaclab_planar_pushing/tasks/planar_pushing/`
 - `src/isaaclab_planar_pushing/utils/`
 
 The copied baseline tests under `tests/` are also upstream-derived, except for the generated/new `tests/test_registration.py`.
 
-Changes from upstream include package and import renaming, a temporary non-conflicting Gym ID, state-only registration and PPO configuration with camera and distillation variants removed, and integration into this generated project.
+Changes from upstream include the planar-pushing package, Gym ID, and public configuration identities while retaining the temporary vial baseline behavior, plus state-only registration and PPO configuration with camera and distillation variants removed and integration into this generated project.
 
 `src/isaaclab_planar_pushing/assets/data/reset_poses.pt` is an unmodified runtime artifact from that commit.
 

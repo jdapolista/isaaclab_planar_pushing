@@ -2,9 +2,10 @@
 
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
-The project currently contains a temporary, verified SO-101 vial-placement state-teacher baseline ported from
-`IsaacLabTutorial` `origin/main` commit `917689a8876cfc154ab0216d5f378622ab9d1322`. This known-good baseline will be
-transformed incrementally into the planar-pushing task; it is not the final project task.
+The `feature/planar-pushing` branch exposes the planar-pushing task identity while temporarily retaining the verified
+SO-101 vial-placement state-teacher behavior ported from `IsaacLabTutorial` `origin/main` commit
+`917689a8876cfc154ab0216d5f378622ab9d1322`. The behavior will be converted incrementally; pushing physics is not
+implemented yet.
 
 
 ## Installation
@@ -24,20 +25,20 @@ to `uv run`, for example:
 
 ```bash
 # Standalone OV PhysX
-uv run --extra ovphysx isaaclab random_agent --task Isaac-Place-Vial-SO101-Baseline-v0 physics=ovphysx
+uv run --extra ovphysx isaaclab random_agent --task Isaac-Planar-Pushing-SO101-v0 physics=ovphysx
 ```
 
 Commit `pyproject.toml` and `uv.lock` so collaborators use the same environment.
 
-## Run the temporary baseline
+## Run the planar-pushing task identity
 
-The temporary baseline task ID is `Isaac-Place-Vial-SO101-Baseline-v0`. List the registered task and run a short
-Newton smoke test with:
+The task ID is `Isaac-Planar-Pushing-SO101-v0`. On this feature branch it still runs the verified vial baseline behavior.
+List the registered task and run a short Newton smoke test with:
 
 ```bash
 uv run isaaclab list_envs --show_presets
 uv run isaaclab zero_agent \
-  --task Isaac-Place-Vial-SO101-Baseline-v0 \
+  --task Isaac-Planar-Pushing-SO101-v0 \
   --num_envs 16 \
   --max_steps 300 \
   --visualizer newton
@@ -48,8 +49,9 @@ training reset dataset samples all phases.
 
 ## Project structure
 
-Add task packages under `src/isaaclab_planar_pushing/tasks`. Import each task package from that directory so its Gymnasium
-registrations load through the project's `isaaclab.tasks` entry point.
+The planar-pushing task package is under `src/isaaclab_planar_pushing/tasks/planar_pushing`. Import task packages from
+`src/isaaclab_planar_pushing/tasks` so their Gymnasium registrations load through the project's `isaaclab.tasks` entry
+point.
 
 ## Project assets
 

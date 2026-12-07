@@ -12,11 +12,9 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
-from isaaclab.utils.math import combine_frame_transforms, quat_from_euler_xyz, quat_mul, subtract_frame_transforms
+from isaaclab.utils.math import combine_frame_transforms, quat_from_euler_xyz, subtract_frame_transforms
 
-from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import load_reset_dataset
-
-from .geometry import tabletop_vial_overlaps_rack
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import PHASE_NAMES, load_reset_dataset
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -52,118 +50,72 @@ def reset_joints_to_default(
     robot.set_joint_velocity_target_index(target=joint_velocity, joint_ids=write_joint_ids, env_ids=ids)
 
 
-def _yaw_quat(angle: torch.Tensor) -> torch.Tensor:
-    zeros = torch.zeros_like(angle)
-    return quat_from_euler_xyz(zeros, zeros, angle)
-
-
 def phase_balanced_row_weights(phase: torch.Tensor, phase_weights: Sequence[float]) -> torch.Tensor:
     """Spread each phase's sampling weight uniformly over that phase's dataset rows."""
+    if len(phase_weights) != len(PHASE_NAMES):
+        raise ValueError(f"phase_weights must contain exactly {len(PHASE_NAMES)} values")
     weights = torch.as_tensor(phase_weights, device=phase.device, dtype=torch.float32)
-    counts = torch.bincount(phase, minlength=len(weights))
-    if len(counts) != len(weights):
-        raise ValueError(f"phase_weights must contain exactly {len(counts)} values")
+    counts = torch.bincount(phase, minlength=len(PHASE_NAMES))
+    if len(counts) != len(PHASE_NAMES):
+        raise ValueError("phase contains an ID outside the declared phase table")
     if ((weights > 0) & (counts == 0)).any():
         raise ValueError("phase_weights request a phase with no dataset rows")
     return weights[phase] / counts.clamp_min(1)[phase]
 
 
 class ResetFromDataset(ManagerTermBase):
-    """Reset robot, vial and rack to physics-validated dataset rows, sampled by phase or in order.
-
-    Home rows (phase 0) can be perturbed: vial position and heading, rack position and yaw, and the mat height. A
-    vial that would overlap the rack is redrawn, falling back to its dataset pose. Mid-task rows are not perturbed.
-    """
+    """Restore robot and puck from one sampled, physics-validated dataset row."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
         self.states = load_reset_dataset(cfg.params["dataset_path"], device=env.device)["states"]
         self.row_weights = phase_balanced_row_weights(self.states["phase"], cfg.params["phase_weights"])
         self.sequential_rows = self.row_weights.nonzero().flatten()
+        if len(self.sequential_rows) == 0:
+            raise ValueError("phase_weights must assign positive weight to at least one dataset phase")
         self.cursor = 0
 
     def __call__(
         self,
         env: ManagerBasedRLEnv,
-        env_ids: torch.Tensor | None,
+        env_ids: torch.Tensor | slice | None,
         dataset_path: str,
         phase_weights: Sequence[float],
         sequential: bool = False,
-        home_position_noise: float = 0.0,
-        home_heading_noise: float = 0.0,
-        home_rack_clearance: float = 0.0,
-        home_rack_position_noise: float = 0.0,
-        home_rack_yaw_noise: float = 0.0,
-        support_height_range: tuple[float, float] = (0.0, 0.0),
     ) -> None:
+        del dataset_path, phase_weights  # The validated artifact and weights are cached during initialization.
         ids = _ids(env, env_ids)
-        n = len(ids)
+        count = len(ids)
         if sequential:
-            rows = self.sequential_rows[(torch.arange(n, device=env.device) + self.cursor) % len(self.sequential_rows)]
-            self.cursor = (self.cursor + n) % len(self.sequential_rows)
+            offsets = torch.arange(count, device=env.device) + self.cursor
+            rows = self.sequential_rows[offsets % len(self.sequential_rows)]
+            self.cursor = (self.cursor + count) % len(self.sequential_rows)
         else:
-            rows = torch.multinomial(self.row_weights, n, replacement=True)
+            rows = torch.multinomial(self.row_weights, count, replacement=True)
         states = {name: value[rows] for name, value in self.states.items()}
-        home = (states["phase"] == 0)[:, None]
 
         robot = env.scene["robot"]
-        zeros = torch.zeros_like(states["joint_position"])
         robot.write_joint_position_to_sim_index(position=states["joint_position"], env_ids=ids)
-        robot.write_joint_velocity_to_sim_index(velocity=zeros, env_ids=ids)
+        robot.write_joint_velocity_to_sim_index(velocity=states["joint_velocity"], env_ids=ids)
         robot.set_joint_position_target_index(target=states["joint_target"], env_ids=ids)
-        robot.set_joint_velocity_target_index(target=zeros, env_ids=ids)
+        robot.set_joint_velocity_target_index(target=states["joint_velocity"], env_ids=ids)
 
-        def uniform(shape, bound):
-            return torch.empty(shape, device=env.device).uniform_(-bound, bound) * home
+        local_puck_pose = states["puck_pose"].clone()
+        world_puck_pose = local_puck_pose.clone()
+        world_puck_pose[:, :3] += env.scene.env_origins[ids]
+        puck = env.scene["puck"]
+        puck.write_root_pose_to_sim_index(root_pose=world_puck_pose, env_ids=ids)
+        puck.write_root_velocity_to_sim_index(root_velocity=states["puck_velocity"], env_ids=ids)
 
-        rack_pose = env.scene["rack"].data.default_root_pose.torch[ids].clone()
-        rack_pose[:, :2] += uniform((n, 2), home_rack_position_noise)
-        rack_pose[:, 3:] = quat_mul(_yaw_quat(uniform((n, 1), home_rack_yaw_noise)[:, 0]), rack_pose[:, 3:])
-        vial_pose = states["vial_pose"].clone()
-        vial_pose[:, 3:] = quat_mul(_yaw_quat(uniform((n, 1), home_heading_noise)[:, 0]), vial_pose[:, 3:])
-        vial_pose[:, :2] += uniform((n, 2), home_position_noise)
-        for _ in range(16):
-            redraw = tabletop_vial_overlaps_rack(vial_pose, rack_pose, home_rack_clearance) & home[:, 0]
-            if not redraw.any():
-                break
-            vial_pose[redraw, :2] = states["vial_pose"][redraw, :2] + uniform((n, 2), home_position_noise)[redraw]
-        else:
-            vial_pose[redraw, :2] = states["vial_pose"][redraw, :2]
-            rack_pose[redraw] = env.scene["rack"].data.default_root_pose.torch[ids[redraw]]
-
-        if "support" in env.scene.keys():  # noqa: SIM118 (InteractiveScene has no __contains__)
-            # The 5 mm kinematic mat overlaps the desk; its exposed height spans bare desk to full mat.
-            height = torch.empty(n, device=env.device).uniform_(*support_height_range) * home[:, 0]
-            if not hasattr(env, "_so101_support_height"):
-                env._so101_support_height = torch.zeros(env.num_envs, device=env.device)
-            env._so101_support_height[ids] = height
-            support = env.scene["support"]
-            support_pose = support.data.default_root_pose.torch[ids].clone()
-            support_pose[:, 2] += height
-            support_pose[:, :3] += env.scene.env_origins[ids]
-            support.write_root_pose_to_sim_index(root_pose=support_pose, env_ids=ids)
-            vial_pose[:, 2] += height
-            rack_pose[:, 2] += height
-
-        # Read by the success term (restored milestones) and by evaluation (initial conditions).
         for name, value in (
             ("row", rows),
-            ("grasped", states["grasped"]),
-            ("lifted", states["lifted"]),
-            ("vial_pose", vial_pose),
-            ("rack_pose", rack_pose),
+            ("phase", states["phase"]),
+            ("puck_pose", local_puck_pose),
         ):
             attribute = f"_so101_reset_{name}"
             if not hasattr(env, attribute):
                 setattr(env, attribute, value.new_zeros((env.num_envs, *value.shape[1:])))
             getattr(env, attribute)[ids] = value
-        for name, pose in (("vial", vial_pose), ("rack", rack_pose)):
-            pose = pose.clone()
-            pose[:, :3] += env.scene.env_origins[ids]
-            env.scene[name].write_root_pose_to_sim_index(root_pose=pose, env_ids=ids)
-            env.scene[name].write_root_velocity_to_sim_index(
-                root_velocity=torch.zeros(n, 6, device=env.device), env_ids=ids
-            )
 
 
 class randomize_joint_viscous_friction(ManagerTermBase):

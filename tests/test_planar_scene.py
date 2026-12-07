@@ -52,16 +52,36 @@ def test_scene_is_puck_only():
     assert not hasattr(cfg.scene, "rack")
     assert not hasattr(cfg.scene, "moving_jaw_contact")
     assert not hasattr(cfg.scene, "vial_rack_contact")
-    for name in ("robot", "puck", "goal_marker", "desk", "fixed_jaw_contact", "light", "key_light"):
+    for name in ("robot", "puck", "goal_marker", "desk", "puck_jaw_contact", "light", "key_light"):
         assert getattr(cfg.scene, name) is not None
+    sensor = cfg.scene.puck_jaw_contact
+    assert sensor.prim_path == "{ENV_REGEX_NS}/Puck"
+    assert sensor.filter_prim_paths_expr == [
+        "{ENV_REGEX_NS}/Robot/gripper",
+        "{ENV_REGEX_NS}/Robot/moving_jaw_so101_v1",
+    ]
+    assert sensor.history_length == 0
 
 
-def test_observations_are_robot_only():
+def test_observations_include_compact_puck_and_contact_state():
     cfg = resolve_presets(SO101PlanarPushingEnvCfg(), ["newton_mjwarp"])
-    expected = {"joint_pos", "joint_vel", "joint_target", "previous_action", "end_effector"}
+    expected = {
+        "joint_pos",
+        "joint_vel",
+        "joint_target",
+        "previous_action",
+        "end_effector",
+        "puck_position",
+        "puck_linear_velocity",
+        "puck_goal_displacement",
+        "puck_jaw_contact_force",
+        "puck_jaw_contact_flag",
+    }
 
     assert _term_names(cfg.observations.policy, ObservationTermCfg) == expected
     assert _term_names(cfg.observations.critic, ObservationTermCfg) == expected
+    assert cfg.observations.policy.puck_goal_displacement.params["goal_position"] == GOAL_POSITION
+    assert cfg.observations.policy.puck_jaw_contact_flag.params["threshold"] == pytest.approx(0.05)
 
 
 def test_resets_rewards_and_terminations_match_runtime_skeleton():

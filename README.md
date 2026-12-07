@@ -5,9 +5,10 @@ An installable downstream Isaac Lab task package with a standard uv `src` layout
 The `feature/planar-pushing` branch is being converted incrementally from the verified SO-101 vial-placement
 state-teacher baseline ported from `IsaacLabTutorial` `origin/main` commit
 `917689a8876cfc154ab0216d5f378622ab9d1322`. Its current runtime skeleton contains the SO-101, a dynamic puck, a fixed
-visual goal, and the desk. It uses robot-only state observations, nominal robot and puck resets, zero reward terms, and
-five arm-joint actions with a fixed closed gripper. Puck observations, pushing rewards, curriculum resets, and success
-evaluation are not implemented yet.
+visual goal, and the desk. Its actor and critic receive robot state plus puck position, puck velocity, puck-to-goal
+displacement, three-dimensional jaw-on-puck contact force, and a contact flag. It uses nominal robot and puck resets,
+zero reward terms, and five arm-joint actions with a fixed closed gripper. Pushing rewards, curriculum resets, and
+success evaluation are not implemented yet.
 
 
 ## Installation

@@ -13,6 +13,7 @@ import torch
 
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg, SceneEntityCfg
 from isaaclab.utils.images import CameraFrameStack
+from isaaclab.utils.math import quat_apply_inverse, subtract_frame_transforms
 
 from .progress import placement_progress
 from .task import jaw_contacts, nearest_hole_distance, vial_in_rack, vial_upright
@@ -60,6 +61,55 @@ def jaw_contact_flags(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Privileged fixed-jaw, moving-jaw and bilateral vial contact."""
     fixed, moving = jaw_contacts(env)
     return torch.stack((fixed, moving, fixed & moving), dim=-1).float()
+
+
+def puck_position_b(env: ManagerBasedRLEnv, puck_cfg: SceneEntityCfg, base_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Puck root position in the robot-base frame [m]."""
+    base = env.scene[base_cfg.name]
+    puck = env.scene[puck_cfg.name]
+    position, _ = subtract_frame_transforms(
+        base.data.root_pos_w.torch,
+        base.data.root_quat_w.torch,
+        puck.data.root_pos_w.torch,
+    )
+    return position
+
+
+def puck_linear_velocity_b(env: ManagerBasedRLEnv, puck_cfg: SceneEntityCfg, base_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Puck linear velocity rotated into the robot-base frame [m/s]."""
+    base = env.scene[base_cfg.name]
+    puck = env.scene[puck_cfg.name]
+    return quat_apply_inverse(base.data.root_quat_w.torch, puck.data.root_lin_vel_w.torch)
+
+
+def puck_goal_displacement_b(
+    env: ManagerBasedRLEnv,
+    puck_cfg: SceneEntityCfg,
+    base_cfg: SceneEntityCfg,
+    goal_position: tuple[float, float, float],
+) -> torch.Tensor:
+    """Puck-to-goal displacement in the robot-base frame [m]."""
+    base = env.scene[base_cfg.name]
+    puck_position_w = env.scene[puck_cfg.name].data.root_pos_w.torch
+    goal_position_w = env.scene.env_origins + puck_position_w.new_tensor(goal_position)
+    return quat_apply_inverse(base.data.root_quat_w.torch, goal_position_w - puck_position_w)
+
+
+def puck_jaw_contact_force_b(
+    env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, base_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Resultant force exerted by both jaws on the puck, in the robot-base frame [N]."""
+    force_matrix_w = env.scene.sensors[sensor_cfg.name].data.force_matrix_w.torch
+    jaw_force_w = force_matrix_w[:, 0].sum(dim=1)
+    base_quat_w = env.scene[base_cfg.name].data.root_quat_w.torch
+    return quat_apply_inverse(base_quat_w, jaw_force_w)
+
+
+def puck_jaw_contact_flag(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, threshold: float = 0.05) -> torch.Tensor:
+    """Whether either jaw's force on the puck exceeds ``threshold`` [N]."""
+    force_matrix_w = env.scene.sensors[sensor_cfg.name].data.force_matrix_w.torch
+    per_jaw_magnitude = torch.linalg.vector_norm(force_matrix_w[:, 0], dim=-1)
+    return (per_jaw_magnitude.amax(dim=-1, keepdim=True) > threshold).float()
 
 
 def camera_sampling_grid(

@@ -26,6 +26,11 @@ __all__ = [
     "abnormal_robot_state",
     "body_state_b",
     "out_of_bound",
+    "puck_position_b",
+    "puck_linear_velocity_b",
+    "puck_goal_displacement_b",
+    "puck_jaw_contact_force_b",
+    "puck_jaw_contact_flag",
 ]
 
 from isaaclab.envs.mdp import *
@@ -46,6 +51,11 @@ from .observations import (
     joint_target,
     placement_features,
     progress_flags,
+    puck_goal_displacement_b,
+    puck_jaw_contact_flag,
+    puck_jaw_contact_force_b,
+    puck_linear_velocity_b,
+    puck_position_b,
     vial_in_rack_frame,
     wrist_rgb,
 )

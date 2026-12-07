@@ -527,8 +527,16 @@ class SO101SceneCfg(InteractiveSceneCfg):
         ),
     )
 
-    # Unfiltered: OV PhysX cannot build a filtered contact view for the gripper link in a cloned scene.
-    fixed_jaw_contact = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/gripper", history_length=4)
+    # Puck-rooted one-to-many filtering isolates forces from the two jaws and excludes desk support.
+    puck_jaw_contact = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Puck",
+        filter_prim_paths_expr=[
+            "{ENV_REGEX_NS}/Robot/gripper",
+            "{ENV_REGEX_NS}/Robot/moving_jaw_so101_v1",
+        ],
+        history_length=0,
+    )
+    # Sim2real support contacts remain separate from the puck-jaw force observation.
     fixed_jaw_support = preset(default=None, sim2real=_jaw_support_sensor("gripper"))
     moving_jaw_support = preset(default=None, sim2real=_jaw_support_sensor("moving_jaw_so101_v1"))
 
@@ -579,6 +587,42 @@ class PolicyStateGroupCfg(ObsGroup):
         params={
             "body_asset_cfg": SceneEntityCfg("robot", body_names="gripper"),
             "base_asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    puck_position = ObsTerm(
+        func=mdp.puck_position_b,
+        params={
+            "puck_cfg": SceneEntityCfg("puck"),
+            "base_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    puck_linear_velocity = ObsTerm(
+        func=mdp.puck_linear_velocity_b,
+        params={
+            "puck_cfg": SceneEntityCfg("puck"),
+            "base_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    puck_goal_displacement = ObsTerm(
+        func=mdp.puck_goal_displacement_b,
+        params={
+            "puck_cfg": SceneEntityCfg("puck"),
+            "base_cfg": SceneEntityCfg("robot"),
+            "goal_position": GOAL_POSITION,
+        },
+    )
+    puck_jaw_contact_force = ObsTerm(
+        func=mdp.puck_jaw_contact_force_b,
+        params={
+            "sensor_cfg": SceneEntityCfg("puck_jaw_contact"),
+            "base_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    puck_jaw_contact_flag = ObsTerm(
+        func=mdp.puck_jaw_contact_flag,
+        params={
+            "sensor_cfg": SceneEntityCfg("puck_jaw_contact"),
+            "threshold": 0.05,
         },
     )
 

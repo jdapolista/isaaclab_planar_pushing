@@ -45,6 +45,16 @@ from isaaclab_planar_pushing.assets import DESK_USD, RACK_USD, RESET_DATASET, VI
 from isaaclab_planar_pushing.tasks.planar_pushing import mdp
 from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
 
+#Puck Constants:
+PUCK_RADIUS = 0.025
+PUCK_HEIGHT = 0.020
+PUCK_MASS = 0.050
+PUCK_INITIAL_POSITION = (0.20, 0.21, 0.045)
+
+GOAL_RADIUS = 0.040
+GOAL_HEIGHT = 0.001
+GOAL_POSITION = (0.10, 0.00, 0.0355)
+
 JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 ARM_JOINTS = JOINTS[:-1]
 
@@ -450,7 +460,7 @@ def _jaw_support_sensor(link: str) -> ContactSensorCfg:
 
 @configclass
 class SO101SceneCfg(InteractiveSceneCfg):
-    """One SO-101, one vial, one rack, and a desk; sim2real adds the gray mat and jaw/support contact sensing."""
+    """Vial baseline scene with preview puck and fixed visual goal."""
 
     robot = SO101_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Robot",
@@ -479,6 +489,36 @@ class SO101SceneCfg(InteractiveSceneCfg):
             # Horizontal vial: +90 degrees about world Y (XYZW).
             rot=(0.0, 0.7071068, 0.0, 0.7071068),
         ),
+    )
+    puck = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Puck",
+        spawn = sim_utils.CylinderCfg(
+            radius = PUCK_RADIUS,
+            height=PUCK_HEIGHT,
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            mass_props=sim_utils.MassCfg(mass=PUCK_MASS),
+            physics_material=WORKSHOP_CONTACT_MATERIAL,
+            activate_contact_sensors=True,
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color = (0.05, 0.20, 0.90),
+                roughness=0.4,
+            ),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=PUCK_INITIAL_POSITION),
+    )
+    #Asset is just to load it in, rigid allows for velocities
+    goal_marker = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/GoalMarker",
+        spawn=sim_utils.CylinderCfg(
+            radius=GOAL_RADIUS,
+            height=GOAL_HEIGHT,
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color = (0.10, 0.80, 0.10),
+                opacity=0.7,
+            ),
+        ),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=GOAL_POSITION),
     )
 
     rack = RigidObjectCfg(

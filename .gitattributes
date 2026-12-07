@@ -3,6 +3,8 @@
 *.usdc filter=lfs diff=lfs merge=lfs -text
 *.usdz filter=lfs diff=lfs merge=lfs -text
 *.pt filter=lfs diff=lfs merge=lfs -text
+# Small required reset datasets stay ordinary Git blobs.
+src/isaaclab_planar_pushing/assets/data/reset_poses.pt -filter -diff -merge -text
 *.jit filter=lfs diff=lfs merge=lfs -text
 *.hdf5 filter=lfs diff=lfs merge=lfs -text
 

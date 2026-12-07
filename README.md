@@ -2,7 +2,9 @@
 
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
-No tasks are registered yet. Add task packages under `src/isaaclab_planar_pushing/tasks` and register them with Gymnasium.
+The project currently contains a temporary, verified SO-101 vial-placement state-teacher baseline ported from
+`IsaacLabTutorial` `origin/main` commit `917689a8876cfc154ab0216d5f378622ab9d1322`. This known-good baseline will be
+transformed incrementally into the planar-pushing task; it is not the final project task.
 
 
 ## Installation
@@ -14,35 +16,35 @@ environment uses the Newton backend and does not install Isaac Sim:
 uv sync
 ```
 
-This project's `pyproject.toml` uses editable relative paths to an Isaac Lab source checkout. Update
-`[tool.uv.sources]` if either directory moves.
+Isaac Lab 3.0.0 is resolved from the `release/3.0.0` Git source declared in `pyproject.toml` and locked in `uv.lock`.
+It is not loaded from editable relative paths.
 
-The project forwards every optional extra declared by the Isaac Lab package used to create it, including physics,
-rendering, visualizer, RL, teleoperation, and development features. Inspect `pyproject.toml` for the complete list and
-pass each required extra to `uv run`:
+The only declared optional extras are `leapp`, `ovphysx`, `ovrtx`, `video`, `viser`, and `wandb`. Pass a required extra
+to `uv run`, for example:
 
 ```bash
 # Standalone OV PhysX
-uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
-
-# Isaac Sim with PhysX and RTX rendering
-uv run --extra isaacsim isaaclab random_agent --task <TASK_NAME> physics=isaacsim_physx
-
-# Isaac Sim with the Rerun visualizer
-uv run --extra isaacsim --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
+uv run --extra ovphysx isaaclab random_agent --task Isaac-Place-Vial-SO101-Baseline-v0 physics=ovphysx
 ```
 
-The `all` extra forwards Isaac Lab's `all` selection. The `ov` extra installs both the `ovphysx` and `ovrtx` runtimes;
-you can also select either independently. Commit `pyproject.toml` and `uv.lock` so collaborators use the same
-environment.
+Commit `pyproject.toml` and `uv.lock` so collaborators use the same environment.
 
-## Run the tasks
+## Run the temporary baseline
 
-After registering a task, list it with:
+The temporary baseline task ID is `Isaac-Place-Vial-SO101-Baseline-v0`. List the registered task and run a short
+Newton smoke test with:
 
 ```bash
 uv run isaaclab list_envs --show_presets
+uv run isaaclab zero_agent \
+  --task Isaac-Place-Vial-SO101-Baseline-v0 \
+  --num_envs 16 \
+  --max_steps 300 \
+  --visualizer newton
 ```
+
+The smoke test should show environments initialized at different phases of the vial pick-place sequence because the
+training reset dataset samples all phases.
 
 ## Project structure
 
@@ -64,6 +66,13 @@ Keep asset configuration in the `isaaclab_planar_pushing.assets` package and pas
 expect a string. USD files are configured for Git LFS by the project's `.gitattributes`; install Git LFS before adding
 large binary assets.
 
+## Third-party provenance
+
+See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the temporary baseline provenance and modification notice.
+The applicable third-party licenses are the copied
+[IsaacLabTutorial Apache-2.0 license](THIRD_PARTY_LICENSES/IsaacLabTutorial-Apache-2.0.txt) and the separate
+[workshop asset license](src/isaaclab_planar_pushing/assets/data/workshop/LICENSE).
+
 ## Development
 
 Run the registration test and code-quality checks through the project environment:
@@ -71,6 +80,13 @@ Run the registration test and code-quality checks through the project environmen
 ```bash
 uv run pytest
 uv run pre-commit run --all-files
+```
+
+If the shell has sourced ROS 2 Humble, remove its Python 3.10 paths when testing this Python 3.12 project so pytest
+does not auto-load incompatible ROS plugins:
+
+```bash
+env -u PYTHONPATH uv run pytest
 ```
 
 The test helpers under `source/isaaclab_tasks/test` in the Isaac Lab repository are not part of the installed
@@ -91,13 +107,6 @@ basedpyright in Cursor.
 In VS Code, use Pylance and select the interpreter that ran the setup command. In Cursor, install the
 [basedpyright extension](https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright) instead of
 Pylance, select the same interpreter, and reload the window. Both language servers read `pyrightconfig.json`.
-
-When using the `isaacsim` extra, include it while generating the editor configuration so the command can discover the
-Isaac Sim installation:
-
-```bash
-uv run --extra isaacsim isaaclab --editor
-```
 
 For an Isaac Sim binaries installation that is not available in the project environment, provide its path explicitly:
 

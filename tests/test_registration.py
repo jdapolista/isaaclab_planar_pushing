@@ -3,17 +3,23 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for the project's task registrations."""
+"""Positive contract for the baseline task registration."""
 
 import gymnasium as gym
 
 import isaaclab_planar_pushing.tasks  # noqa: F401
 
+TASK_ID = "Isaac-Place-Vial-SO101-Baseline-v0"
 
-def test_task_registrations():
-    """The project tasks must expose valid environment and agent entry points."""
-    assert all(
-        not str(spec.kwargs.get("env_cfg_entry_point", "")).startswith("isaaclab_planar_pushing.tasks")
-        for spec in gym.registry.values()
+
+def test_baseline_task_registration():
+    spec = gym.spec(TASK_ID)
+
+    assert spec.entry_point == "isaaclab.envs:ManagerBasedRLEnv"
+    assert spec.kwargs["env_cfg_entry_point"] == (
+        "isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg:SO101VialEnvCfg"
     )
-
+    assert spec.kwargs["rsl_rl_cfg_entry_point"] == (
+        "isaaclab_planar_pushing.tasks.place_vial.config.so101.agents.rsl_rl_ppo_cfg:SO101StatePPORunnerCfg"
+    )
+    assert spec.kwargs["default_agent"] == "rsl_rl"

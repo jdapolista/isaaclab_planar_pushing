@@ -13,6 +13,7 @@ from pxr import Usd, UsdGeom, UsdPhysics
 from isaaclab_tasks.utils.hydra import resolve_presets
 
 import isaaclab_planar_pushing.tasks  # noqa: F401  (registers the tasks)
+from isaaclab_planar_pushing.assets import PLANAR_PUSHING_RESET_DATASET
 from isaaclab_planar_pushing.tasks.planar_pushing import mdp
 from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo_cfg import (
     SO101PlanarPushingPPORunnerCfg,
@@ -28,6 +29,7 @@ from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     SO101PlanarPushingEnvCfg,
     _remove_non_gripper_colliders,
 )
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
 
 TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
 
@@ -55,10 +57,13 @@ def test_nominal_state_task():
     assert cfg.sim.dt == pytest.approx(1.0 / 120.0)
     assert cfg.episode_length_s == 20.0
     assert type(cfg.events) is EventsCfg
-    assert cfg.events.reset_robot.func is mdp.reset_joints_to_default
-    assert cfg.events.reset_robot.params["asset_cfg"].name == "robot"
-    assert cfg.events.reset_puck.params["pose_range"] == {}
-    assert cfg.events.reset_puck.params["velocity_range"] == {}
+    assert list(vars(cfg.events)) == ["reset_from_dataset"]
+    assert cfg.events.reset_from_dataset.func is mdp.ResetFromDataset
+    assert cfg.events.reset_from_dataset.params == {
+        "dataset_path": str(PLANAR_PUSHING_RESET_DATASET),
+        "phase_weights": ALL_PHASES,
+        "sequential": False,
+    }
     assert cfg.actions.arm_action.scale == pytest.approx(0.033)
     assert not hasattr(cfg.actions, "gripper_action")
     assert cfg.scene.robot.init_state.pos == (-0.05, 0.0, 0.0)
@@ -79,8 +84,9 @@ def test_sim2real_state_task():
     cfg = _state("sim2real")
     assert cfg.episode_length_s == 30.0
     assert type(cfg.events) is Sim2RealEventsCfg
-    assert cfg.events.reset_robot.mode == "reset"
-    assert cfg.events.reset_puck.mode == "reset"
+    assert list(vars(cfg.events))[0] == "reset_from_dataset"
+    assert cfg.events.reset_from_dataset.mode == "reset"
+    assert cfg.events.reset_from_dataset.params["phase_weights"] == ALL_PHASES
     assert cfg.actions.arm_action.scale["shoulder_lift"] == pytest.approx(0.12)
     assert cfg.actions.arm_action.scale["elbow_flex"] == pytest.approx(0.07)
     assert cfg.scene.robot.init_state.pos == (-0.05, 0.0, BASE_HEIGHT_CORRECTION)
@@ -99,20 +105,13 @@ def test_state_runner_observation_groups_exist():
 
 
 @pytest.mark.parametrize("presets", [(), ("sim2real",)])
-def test_play_caps_parallel_environments(presets):
+def test_play_uses_canonical_starts_and_caps_parallel_environments(presets):
     cfg = _state(*presets)
     cfg.scene.num_envs = 1024
     cfg.play_mode()
     assert cfg.scene.num_envs == 16
-
-
-@pytest.mark.parametrize("entry_point_name", ["generate_main", "view_main"])
-def test_legacy_reset_tools_fail_before_argument_parsing(entry_point_name):
-    from isaaclab_planar_pushing.tasks.planar_pushing.reset import generator
-
-    entry_point = getattr(generator, entry_point_name)
-    with pytest.raises(RuntimeError, match="temporarily unavailable during the puck migration"):
-        entry_point(["--definitely-invalid"])
+    assert cfg.events.reset_from_dataset.params["phase_weights"] == CANONICAL_START
+    assert cfg.events.reset_from_dataset.params["sequential"] is False
 
 
 def test_only_jaw_and_camera_mount_colliders_remain():

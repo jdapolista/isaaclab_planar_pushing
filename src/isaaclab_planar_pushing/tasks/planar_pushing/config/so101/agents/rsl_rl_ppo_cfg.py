@@ -11,7 +11,7 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 
 @configclass
 class SO101PlanarPushingPPORunnerCfg(RslRlOnPolicyRunnerCfg):
-    """Planar-pushing state teacher retaining the vial baseline actor and critic setup."""
+    """Planar-pushing state teacher actor, critic, and optimization setup."""
 
     seed = 42
     num_steps_per_env = 64

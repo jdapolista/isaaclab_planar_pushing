@@ -2,7 +2,7 @@
 # Modified in 2026 by JD Apolista for the isaaclab_planar_pushing project.
 # SPDX-License-Identifier: Apache-2.0
 
-"""SO-101 planar-pushing task registration with temporary vial baseline behavior."""
+"""SO-101 planar-pushing task registration."""
 
 import gymnasium as gym
 

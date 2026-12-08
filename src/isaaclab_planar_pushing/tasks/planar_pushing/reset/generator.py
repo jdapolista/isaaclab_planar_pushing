@@ -18,7 +18,7 @@ from typing import Any
 
 import torch
 
-from isaaclab_planar_pushing.assets import RESET_DATASET
+from isaaclab_planar_pushing.assets import PLANAR_PUSHING_RESET_DATASET
 from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     GOAL_POSITION,
     GRASP_GRIPPER_POSITION,
@@ -28,7 +28,11 @@ from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     PUCK_SUCCESS_TOLERANCE,
 )
 from isaaclab_planar_pushing.tasks.planar_pushing.mdp.task import grasp_center_w
-from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import PHASE_NAMES, save_reset_dataset
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import (
+    PHASE_NAMES,
+    load_reset_dataset,
+    save_reset_dataset,
+)
 
 CANONICAL_PUCK_XY_HALF_RANGE = 0.010
 
@@ -41,7 +45,7 @@ def _finite_number(value: object) -> bool:
 class GeneratorCfg:
     """Validated controls for the small feasibility sweep."""
 
-    output: Path = RESET_DATASET
+    output: Path = PLANAR_PUSHING_RESET_DATASET
     rows_per_phase: int = 128
     batch_size: int = 8
     seed: int = 42
@@ -293,7 +297,7 @@ def _parse_args(parser: argparse.ArgumentParser, argv: list[str] | None) -> argp
 
 def _build_parser(*, launcher: bool) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Generate connected SO-101 planar-pushing reset states.")
-    parser.add_argument("--output", type=Path, default=RESET_DATASET)
+    parser.add_argument("--output", type=Path, default=PLANAR_PUSHING_RESET_DATASET)
     parser.add_argument("--rows-per-phase", "--rows_per_phase", type=int, default=128)
     parser.add_argument("--batch-size", "--batch_size", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
@@ -375,10 +379,9 @@ def _generator_env_cfg(num_envs: int, device: str, presets: str):
     env_cfg = resolve_presets(SO101PlanarPushingEnvCfg(), presets.split(","))
     env_cfg.scene.num_envs = num_envs
     env_cfg.sim.device = device
-    # The manager needs a config object during PHYSICS_READY, but neither nominal reset
-    # term should run behind the connected generator's explicit initial-state write.
-    env_cfg.events.reset_robot = None
-    env_cfg.events.reset_puck = None
+    # The manager needs a config object during PHYSICS_READY, but the dataset reset
+    # must not run behind the connected generator's explicit initial-state write.
+    env_cfg.events.reset_from_dataset = None
     env_cfg.rewards = None
     env_cfg.terminations = None
     return env_cfg
@@ -1051,8 +1054,82 @@ def generate_main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _build_view_parser(*, launcher: bool) -> argparse.ArgumentParser:
+    """Build the reset viewer parser without importing launcher dependencies in kitless tests."""
+    parser = argparse.ArgumentParser(description="View SO-101 planar-pushing reset states in dataset order.")
+    parser.add_argument("--dataset", type=Path, default=PLANAR_PUSHING_RESET_DATASET)
+    parser.add_argument("--num-envs", type=int, default=1)
+    parser.add_argument("--dwell-steps", type=int, default=30)
+    parser.add_argument("--max-states", type=int, default=0, help="Stop after this many states; zero visits all rows")
+    parser.add_argument("--presets", default="newton_mjwarp", help="Comma-separated presets; presets=a,b also works")
+    if launcher:
+        from isaaclab.app import add_launcher_args
+
+        add_launcher_args(parser)
+    else:
+        parser.add_argument("--device", default="cuda:0")
+    return parser
+
+
+def _validate_view_args(args: argparse.Namespace, row_count: int) -> int:
+    """Validate bounded viewer controls and return the number of states to visit."""
+    if args.num_envs <= 0:
+        raise ValueError("num_envs must be positive")
+    if args.dwell_steps <= 0:
+        raise ValueError("dwell_steps must be positive")
+    if args.max_states < 0:
+        raise ValueError("max_states must be nonnegative")
+    return min(args.max_states or row_count, row_count)
+
+
+def _viewer_env_cfg(args: argparse.Namespace):
+    """Build a small Newton environment whose sole reset term walks the selected artifact."""
+    from isaaclab_tasks.utils.hydra import resolve_presets
+
+    from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import SO101PlanarPushingEnvCfg
+    from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES
+
+    env_cfg = resolve_presets(SO101PlanarPushingEnvCfg(), args.presets.split(","))
+    env_cfg.scene.num_envs = args.num_envs
+    env_cfg.sim.device = args.device
+    env_cfg.events.reset_from_dataset.params.update(
+        dataset_path=str(args.dataset.expanduser().resolve()),
+        phase_weights=ALL_PHASES,
+        sequential=True,
+    )
+    # A viewed state must dwell until the viewer advances it; task success or safety
+    # predicates must not trigger an implicit reset and skip rows.
+    for manager_cfg in (env_cfg.terminations, env_cfg.rewards):
+        for name in vars(manager_cfg):
+            setattr(manager_cfg, name, None)
+    return env_cfg
+
+
 def view_main(argv: list[str] | None = None) -> int:
-    """Viewer placeholder for checkpoint 3."""
-    del argv
-    print("The pushing reset viewer awaits the validated bundled six-phase artifact.")
+    """Visualize reset rows in deterministic order without modifying the artifact."""
+    from isaaclab.app import launch_simulation
+    from isaaclab.envs import ManagerBasedRLEnv
+
+    args = _parse_args(_build_view_parser(launcher=True), argv)
+    artifact = load_reset_dataset(args.dataset)
+    state_count = _validate_view_args(args, artifact["row_count"])
+    args.num_envs = math.gcd(args.num_envs, state_count)
+    env_cfg = _viewer_env_cfg(args)
+
+    with launch_simulation(env_cfg, args):
+        env = ManagerBasedRLEnv(env_cfg)
+        try:
+            env.reset()
+            visited = 0
+            while visited < state_count:
+                rows = env._so101_reset_row.tolist()
+                print(f"[VIEWER] dataset rows {rows}", flush=True)
+                actions = torch.zeros((env.num_envs, env.action_manager.total_action_dim), device=env.device)
+                for _ in range(args.dwell_steps):
+                    env.step(actions)
+                visited += env.num_envs
+                if visited < state_count:
+                    env.reset()
+        finally:
+            env.close()
     return 0

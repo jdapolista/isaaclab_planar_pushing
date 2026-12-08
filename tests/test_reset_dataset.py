@@ -4,9 +4,16 @@
 
 """Portable planar-pushing reset-artifact schema tests."""
 
+import hashlib
+
 import pytest
 import torch
 
+from isaaclab_planar_pushing.assets import PLANAR_PUSHING_RESET_DATASET
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
+    PLANAR_PUSHING_INITIAL_JOINT_POSITION,
+    PUCK_INITIAL_POSITION,
+)
 from isaaclab_planar_pushing.tasks.planar_pushing.mdp.events import phase_balanced_row_weights
 from isaaclab_planar_pushing.tasks.planar_pushing.reset import dataset as reset_dataset
 from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
@@ -171,3 +178,34 @@ def test_curriculum_weights_match_six_phase_table():
     assert len(CANONICAL_START) == len(PHASE_NAMES) == 6
     assert len(ALL_PHASES) == len(PHASE_NAMES)
     assert CANONICAL_START == (1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def test_bundled_dataset_schema_hash_counts_and_phase_semantics():
+    artifact = load_reset_dataset(PLANAR_PUSHING_RESET_DATASET)
+    states = artifact["states"]
+    phase = states["phase"]
+
+    assert hashlib.sha256(PLANAR_PUSHING_RESET_DATASET.read_bytes()).hexdigest() == (
+        "4d57749a2bdccfee1214c1ad026661fd763d1f116279b7479aebb8647728c7fb"
+    )
+    assert artifact["content_sha256"] == "031a4230e863514bfb2b7781466ce80ce2a470edba70d9089bb594f152966f43"
+    assert artifact["row_count"] == 768
+    assert torch.bincount(phase, minlength=6).tolist() == [128] * 6
+
+    canonical = phase == 0
+    expected_joint = torch.tensor(PLANAR_PUSHING_INITIAL_JOINT_POSITION, dtype=torch.float32)
+    expected_puck = torch.tensor((*PUCK_INITIAL_POSITION, 0.0, 0.0, 0.0, 1.0), dtype=torch.float32)
+    torch.testing.assert_close(states["joint_position"][canonical], expected_joint.expand(128, -1))
+    torch.testing.assert_close(states["joint_target"][canonical], expected_joint.expand(128, -1))
+    torch.testing.assert_close(states["joint_velocity"][canonical], torch.zeros(128, 6))
+    torch.testing.assert_close(states["puck_pose"][canonical], expected_puck.expand(128, -1))
+    torch.testing.assert_close(states["puck_velocity"][canonical], torch.zeros(128, 6))
+
+    varied = phase > 0
+    assert torch.unique(states["joint_position"][varied], dim=0).shape[0] > 1
+    assert torch.unique(states["puck_pose"][varied, :2], dim=0).shape[0] > 1
+    for phase_id in range(1, 6):
+        rows = phase == phase_id
+        assert torch.unique(states["joint_position"][rows], dim=0).shape[0] == 128
+        assert states["puck_pose"][rows, 0].max() > states["puck_pose"][rows, 0].min()
+        assert states["puck_pose"][rows, 1].max() > states["puck_pose"][rows, 1].min()

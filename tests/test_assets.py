@@ -2,10 +2,13 @@
 # Modified in 2026 by JD Apolista for the isaaclab_planar_pushing project.
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 import re
+from pathlib import Path
 
 from isaaclab_planar_pushing.assets import (
     ASSET_ROOT,
+    PLANAR_PUSHING_RESET_DATASET,
     RACK_USD,
     VIAL_USD,
     validate_assets,
@@ -14,6 +17,12 @@ from isaaclab_planar_pushing.assets import (
 
 def test_all_declared_assets_exist():
     assert validate_assets() == []
+    assert PLANAR_PUSHING_RESET_DATASET.relative_to(ASSET_ROOT) == Path(
+        "planar_pushing/so101_planar_pushing_reset_dataset.pt"
+    )
+    assert hashlib.sha256(PLANAR_PUSHING_RESET_DATASET.read_bytes()).hexdigest() == (
+        "4d57749a2bdccfee1214c1ad026661fd763d1f116279b7479aebb8647728c7fb"
+    )
 
 
 def test_vial_preserves_visual_mesh_and_measured_collision_dimensions():

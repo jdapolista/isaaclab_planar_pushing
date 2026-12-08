@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+from pathlib import Path
 
 import pytest
 import torch
 
+from isaaclab_planar_pushing.assets import PLANAR_PUSHING_RESET_DATASET
 from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     PLANAR_PUSHING_INITIAL_JOINT_POSITION,
     PUCK_INITIAL_POSITION,
@@ -15,8 +17,11 @@ from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import (
     CANONICAL_PUCK_XY_HALF_RANGE,
     GeneratorCfg,
     _build_parser,
+    _build_view_parser,
     _cfg_from_args,
     _parse_args,
+    _validate_view_args,
+    _viewer_env_cfg,
     active_rollout_mask,
     canonical_phase_states,
     canonical_post_restore_mask,
@@ -28,7 +33,6 @@ from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import (
     local_tcp_targets,
     progress_geometry,
     update_force_envelope,
-    view_main,
 )
 
 
@@ -249,6 +253,49 @@ def test_cli_builds_valid_one_rollout_feasibility_config(tmp_path):
     assert args.presets == "newton_mjwarp"
 
 
-def test_viewer_clearly_waits_for_bundled_artifact(capsys):
-    assert view_main([]) == 0
-    assert "awaits the validated bundled six-phase artifact" in capsys.readouterr().out
+def test_viewer_parser_defaults_to_bundled_artifact_and_accepts_bounds():
+    defaults = _parse_args(_build_view_parser(launcher=False), [])
+    assert defaults.dataset == PLANAR_PUSHING_RESET_DATASET
+    assert defaults.num_envs == 1
+    assert defaults.dwell_steps == 30
+    assert defaults.max_states == 0
+    assert _validate_view_args(defaults, 768) == 768
+
+    bounded = _parse_args(
+        _build_view_parser(launcher=False),
+        ["--dataset", "custom.pt", "--num-envs", "4", "--dwell-steps", "2", "--max-states", "7"],
+    )
+    assert bounded.dataset == Path("custom.pt")
+    assert _validate_view_args(bounded, 768) == 7
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    (
+        (["--num-envs", "0"], "num_envs"),
+        (["--dwell-steps", "0"], "dwell_steps"),
+        (["--max-states", "-1"], "max_states"),
+    ),
+)
+def test_viewer_rejects_invalid_bounds(argv, message):
+    args = _parse_args(_build_view_parser(launcher=False), argv)
+    with pytest.raises(ValueError, match=message):
+        _validate_view_args(args, 768)
+
+
+def test_viewer_env_uses_selected_dataset_in_sequential_all_phase_order(tmp_path):
+    args = _parse_args(
+        _build_view_parser(launcher=False),
+        ["--dataset", str(tmp_path / "selected.pt"), "--num-envs", "3", "--device", "cpu"],
+    )
+    cfg = _viewer_env_cfg(args)
+
+    assert cfg.scene.num_envs == 3
+    assert cfg.sim.device == "cpu"
+    assert cfg.events.reset_from_dataset.params == {
+        "dataset_path": str((tmp_path / "selected.pt").resolve()),
+        "phase_weights": (1.0,) * 6,
+        "sequential": True,
+    }
+    assert all(value is None for value in vars(cfg.terminations).values())
+    assert all(value is None for value in vars(cfg.rewards).values())

@@ -2,14 +2,20 @@
 
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
-The `feature/planar-pushing` branch is being converted incrementally from the verified SO-101 vial-placement
-state-teacher baseline ported from `IsaacLabTutorial` `origin/main` commit
-`917689a8876cfc154ab0216d5f378622ab9d1322`. Its current runtime skeleton contains the SO-101, a dynamic puck, a fixed
-visual goal, and the desk. Its actor and critic receive robot state plus puck position, puck velocity, puck-to-goal
-displacement, three-dimensional jaw-on-puck contact force, and a contact flag. It uses nominal robot and puck resets,
-five arm-joint actions with a fixed closed gripper, and minimal-hybrid shaping: behind-puck progress, positive
-puck-to-goal proximity, stable success, puck-loss penalties, and light regularization. Phase-balanced resets and the
-100-episode canonical-start evaluator are not implemented yet.
+The SO-101 planar-pushing task contains the robot, a dynamic puck, a fixed visual goal, and the desk. Its actor and
+critic receive robot state plus puck position, puck velocity, puck-to-goal displacement, three-dimensional jaw-on-puck
+contact force, and a contact flag. It uses five arm-joint actions with a fixed closed gripper and minimal-hybrid shaping:
+behind-puck progress, positive puck-to-goal proximity, stable success, puck-loss penalties, and light regularization.
+
+Every episode restores the robot and puck from the bundled, physics-validated six-phase reset dataset. The phases are
+`home_approach`, `pre_contact`, `contact`, `early_push`, `late_push`, and `near_goal`. Training assigns equal total
+probability mass to each phase, then divides that phase's mass uniformly among its rows, so phase sampling remains
+uniform even if phase row counts differ. Interactive play uses only canonical phase 0 and at most 16 parallel
+environments. The pushing-specific exact 100-episode evaluator and its episode accounting are still pending.
+
+Phase 0 has exact canonical joint positions and targets, exact fixed puck pose, and zero robot and puck velocities.
+Phases 1–5 are varied states captured along connected physical pushing rollouts; their initial puck positions vary and
+they are not alternate canonical starts.
 
 
 ## Installation
@@ -34,7 +40,7 @@ uv run --extra ovphysx isaaclab random_agent --task Isaac-Planar-Pushing-SO101-v
 
 Commit `pyproject.toml` and `uv.lock` so collaborators use the same environment.
 
-## Run the planar-pushing runtime skeleton
+## Run the planar-pushing task
 
 The task ID is `Isaac-Planar-Pushing-SO101-v0`. List the registered task and run a Newton zero-agent smoke test with:
 
@@ -48,12 +54,22 @@ uv run isaaclab zero_agent \
 ```
 
 The smoke test should show the robot, puck, fixed visual goal, and desk. At 650 steps it also crosses the nominal
-600-step timeout and exercises the automatic robot and puck resets. The active minimal-hybrid reward design is tracked
-in [`docs/reward-decisions.md`](docs/reward-decisions.md).
+600-step timeout and exercises the single dataset reset event. Rewards and terminations remain active. The
+minimal-hybrid reward design is tracked in [`docs/reward-decisions.md`](docs/reward-decisions.md).
 
-The legacy `generate-so101-resets` and `view-so101-resets` vial tools remain in the source as migration references but
-currently fail immediately with a temporary-unavailability message. They will be replaced by the planar-pushing reset
-workflow.
+The validated artifact is bundled at
+`src/isaaclab_planar_pushing/assets/data/planar_pushing/so101_planar_pushing_reset_dataset.pt`. Regenerate a dataset or
+view the bundled states in deterministic row order with:
+
+```bash
+uv run generate-planar-pushing-resets
+uv run view-planar-pushing-resets --num-envs 4 --dwell-steps 30
+# Bounded inspection/smoke:
+uv run view-planar-pushing-resets --num-envs 2 --dwell-steps 2 --max-states 4
+```
+
+Generation defaults to the bundled path, so use `--output PATH` when experimenting without replacing the validated
+artifact. The viewer defaults to all six phases with sequential sampling and never writes the selected dataset.
 
 ## Project structure
 
@@ -63,13 +79,14 @@ point.
 
 ## Project assets
 
-Keep project-owned USD files and related data under `src/isaaclab_planar_pushing/assets/data`. The asset module exposes a
-stable path that works from an editable checkout and an installed wheel:
+Keep project-owned USD files and related data under `src/isaaclab_planar_pushing/assets/data`. The asset module exposes
+stable paths that work from an editable checkout and an installed wheel:
 
 ```python
-from isaaclab_planar_pushing.assets import ISAACLAB_PLANAR_PUSHING_ASSETS_DIR
+from isaaclab_planar_pushing.assets import ISAACLAB_PLANAR_PUSHING_ASSETS_DIR, PLANAR_PUSHING_RESET_DATASET
 
 robot_usd_path = ISAACLAB_PLANAR_PUSHING_ASSETS_DIR / "robots" / "my_robot.usd"
+reset_dataset_path = PLANAR_PUSHING_RESET_DATASET
 ```
 
 Keep asset configuration in the `isaaclab_planar_pushing.assets` package and pass `str(robot_usd_path)` to configuration fields that
@@ -78,7 +95,7 @@ large binary assets.
 
 ## Third-party provenance
 
-See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the temporary baseline provenance and modification notice.
+See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for legacy code provenance and the modification notice.
 The applicable third-party licenses are the copied
 [IsaacLabTutorial Apache-2.0 license](THIRD_PARTY_LICENSES/IsaacLabTutorial-Apache-2.0.txt) and the separate
 [workshop asset license](src/isaaclab_planar_pushing/assets/data/workshop/LICENSE).

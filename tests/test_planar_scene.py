@@ -4,6 +4,7 @@ from isaaclab.managers import EventTermCfg, ObservationTermCfg, RewardTermCfg, T
 
 from isaaclab_tasks.utils.hydra import resolve_presets
 
+from isaaclab_planar_pushing.assets import PLANAR_PUSHING_RESET_DATASET
 from isaaclab_planar_pushing.tasks.planar_pushing import mdp
 from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     GOAL_HEIGHT,
@@ -17,6 +18,7 @@ from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     PUCK_SUCCESS_TOLERANCE,
     SO101PlanarPushingEnvCfg,
 )
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES
 
 
 def _term_names(cfg, term_type):
@@ -89,13 +91,13 @@ def test_observations_include_compact_puck_and_contact_state():
 def test_resets_rewards_and_terminations_match_minimal_hybrid_design():
     cfg = resolve_presets(SO101PlanarPushingEnvCfg(), ["newton_mjwarp"])
 
-    assert _term_names(cfg.events, EventTermCfg) == {"reset_robot", "reset_puck"}
-    assert cfg.events.reset_robot.func is mdp.reset_joints_to_default
-    assert cfg.events.reset_robot.params["asset_cfg"].name == "robot"
-    assert cfg.events.reset_puck.func is mdp.reset_root_state_uniform
-    assert cfg.events.reset_puck.params["asset_cfg"].name == "puck"
-    assert cfg.events.reset_puck.params["pose_range"] == {}
-    assert cfg.events.reset_puck.params["velocity_range"] == {}
+    assert _term_names(cfg.events, EventTermCfg) == {"reset_from_dataset"}
+    assert cfg.events.reset_from_dataset.func is mdp.ResetFromDataset
+    assert cfg.events.reset_from_dataset.params == {
+        "dataset_path": str(PLANAR_PUSHING_RESET_DATASET),
+        "phase_weights": ALL_PHASES,
+        "sequential": False,
+    }
 
     assert _term_names(cfg.rewards, RewardTermCfg) == {
         "behind_puck_progress",

@@ -2,7 +2,7 @@
 # Modified in 2026 by JD Apolista for the isaaclab_planar_pushing project.
 # SPDX-License-Identifier: Apache-2.0
 
-"""SO-101 puck-only runtime skeleton with an optional ``sim2real`` preset.
+"""SO-101 planar-pushing task with phase-balanced dataset resets.
 
 Selecting ``presets=sim2real`` enables the physical randomization used for robot transfer.
 """
@@ -40,8 +40,9 @@ from isaaclab_tasks.utils import PresetCfg, preset
 
 from isaaclab_assets.robots import so101
 
-from isaaclab_planar_pushing.assets import DESK_USD
+from isaaclab_planar_pushing.assets import DESK_USD, PLANAR_PUSHING_RESET_DATASET
 from isaaclab_planar_pushing.tasks.planar_pushing import mdp
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
 
 # Puck Constants:
 PUCK_RADIUS = 0.025
@@ -652,20 +653,15 @@ class ObservationsCfg:
 
 @configclass
 class EventsCfg:
-    """Nominal robot and puck resets."""
+    """Physics-validated, phase-balanced robot and puck resets."""
 
-    reset_robot = EventTerm(
-        func=mdp.reset_joints_to_default,
-        mode="reset",
-        params={"asset_cfg": SceneEntityCfg("robot")},
-    )
-    reset_puck = EventTerm(
-        func=mdp.reset_root_state_uniform,
+    reset_from_dataset = EventTerm(
+        func=mdp.ResetFromDataset,
         mode="reset",
         params={
-            "asset_cfg": SceneEntityCfg("puck"),
-            "pose_range": {},
-            "velocity_range": {},
+            "dataset_path": str(PLANAR_PUSHING_RESET_DATASET),
+            "phase_weights": ALL_PHASES,
+            "sequential": False,
         },
     )
 
@@ -824,6 +820,8 @@ class SO101PlanarPushingEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(0.64, 0.0, 0.36), lookat=(0.19, 0.02, 0.075))
 
     def play_mode(self):
-        """Apply play defaults and cap the number of parallel environments."""
+        """Use deterministic canonical starts for interactive play."""
         super().play_mode()
+        self.events.reset_from_dataset.params["phase_weights"] = CANONICAL_START
+        self.events.reset_from_dataset.params["sequential"] = False
         self.scene.num_envs = min(self.scene.num_envs, 16)

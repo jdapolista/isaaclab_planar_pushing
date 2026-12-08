@@ -11,7 +11,9 @@ Every episode restores the robot and puck from the bundled, physics-validated si
 `home_approach`, `pre_contact`, `contact`, `early_push`, `late_push`, and `near_goal`. Training assigns equal total
 probability mass to each phase, then divides that phase's mass uniformly among its rows, so phase sampling remains
 uniform even if phase row counts differ. Interactive play uses only canonical phase 0 and at most 16 parallel
-environments. The pushing-specific exact 100-episode evaluator and its episode accounting are still pending.
+environments. The exact evaluator runs one canonical phase-0 first episode per environment, aggregates trajectory
+metrics from pre-step states so autoresets cannot contaminate them, and reports raw termination rates plus a mutually
+exclusive primary outcome (`success`, `puck_lost`, `unstable`, `timeout`, then `other`).
 
 Phase 0 has exact canonical joint positions and targets, exact fixed puck pose, and zero robot and puck velocities.
 Phases 1–5 are varied states captured along connected physical pushing rollouts; their initial puck positions vary and
@@ -57,7 +59,27 @@ The smoke test should show the robot, puck, fixed visual goal, and desk. At 650 
 600-step timeout and exercises the single dataset reset event. Rewards and terminations remain active. The
 minimal-hybrid reward design is tracked in [`docs/reward-decisions.md`](docs/reward-decisions.md).
 
-The validated artifact is bundled at
+Run the exact 100-episode checkpoint evaluation with:
+
+```bash
+SO101_EVALUATION_OUTPUT=/tmp/so101-planar-pushing-evaluation.json uv run isaaclab play \
+  --rl_library rsl_rl \
+  --task Isaac-Planar-Pushing-SO101-v0 \
+  --num_envs 100 --seed 42 \
+  --checkpoint logs/rsl_rl/so101_planar_pushing_state/2026-12-08_08-11-42_state-teacher/model_550.pt \
+  --device cuda:0 --visualizer none \
+  --external_callback isaaclab_planar_pushing.utils.evaluation.install_episode_counter \
+  presets=newton_mjwarp
+```
+
+The callback prints a single `SO101_EVAL_RESULT=<json>` line and writes detailed per-episode records when
+`SO101_EVALUATION_OUTPUT` is set. `SO101_EVALUATION_EPISODES` may override 100 with a positive value, but `--num_envs`
+must match it. For an auditable hash, `--checkpoint` must name an explicit existing file; checkpoint selectors and
+directories are rejected. Trajectory metrics sample the initial and policy-visible pre-step states; the final
+post-physics state that triggers termination is unavailable because the scene has already autoreset before the wrapper
+returns.
+
+The validated reset artifact is bundled at
 `src/isaaclab_planar_pushing/assets/data/planar_pushing/so101_planar_pushing_reset_dataset.pt`. Regenerate a dataset or
 view the bundled states in deterministic row order with:
 

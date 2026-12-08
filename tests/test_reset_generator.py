@@ -7,6 +7,10 @@ import argparse
 import pytest
 import torch
 
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
+    PLANAR_PUSHING_INITIAL_JOINT_POSITION,
+    PUCK_INITIAL_POSITION,
+)
 from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import (
     CANONICAL_PUCK_XY_HALF_RANGE,
     GeneratorCfg,
@@ -14,6 +18,9 @@ from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import (
     _cfg_from_args,
     _parse_args,
     active_rollout_mask,
+    canonical_phase_states,
+    canonical_post_restore_mask,
+    canonical_post_restore_metrics,
     classify_push_phase,
     consecutive_counts,
     control_step_ratio,
@@ -36,6 +43,10 @@ from isaaclab_planar_pushing.tasks.planar_pushing.reset.generator import (
         ({"ik_joint_margin": -0.1}, "ik_joint_margin"),
         ({"contact_force_threshold": 0.0}, "contact_force_threshold"),
         ({"max_contact_force": 0.04}, "max_contact_force"),
+        ({"canonical_joint_position_drift_max": 0.0}, "canonical_joint_position_drift_max"),
+        ({"canonical_puck_orientation_drift_max": -0.1}, "canonical_puck_orientation_drift_max"),
+        ({"canonical_joint_speed_max": 0.0}, "canonical_joint_speed_max"),
+        ({"canonical_puck_linear_speed_max": float("nan")}, "canonical_puck_linear_speed_max"),
         ({"batch_size": 2, "max_attempts": 3}, "must cover"),
         ({"early_progress": (0.4, 0.2)}, "early_progress"),
         ({"late_progress": (0.3, 0.5)}, "nonoverlapping"),
@@ -55,10 +66,66 @@ def test_generator_defaults_are_small_canonical_feasibility_controls():
     assert pytest.approx(0.010) == CANONICAL_PUCK_XY_HALF_RANGE
     assert cfg.puck_xy_half_range == pytest.approx(0.010)
     assert cfg.tcp_height == pytest.approx(0.055)
+    assert cfg.approach_step == pytest.approx(0.002)
     assert cfg.contact_force_threshold == pytest.approx(0.05)
-    assert cfg.max_attempts == 48
-    assert cfg.batch_size * cfg.max_attempts >= 3 * cfg.rows_per_phase
+    assert cfg.canonical_joint_position_drift_max == pytest.approx(0.005)
+    assert cfg.canonical_puck_position_drift_max == pytest.approx(0.0001)
+    assert cfg.canonical_puck_orientation_drift_max == pytest.approx(0.001)
+    assert cfg.canonical_joint_speed_max == pytest.approx(0.020)
+    assert cfg.canonical_puck_linear_speed_max == pytest.approx(0.001)
+    assert cfg.canonical_puck_angular_speed_max == pytest.approx(0.005)
+    assert cfg.max_attempts == 256
+    assert cfg.batch_size * cfg.max_attempts == 16 * cfg.rows_per_phase
     assert cfg.early_progress[1] < cfg.late_progress[0] < cfg.late_progress[1] < cfg.near_goal_progress[0]
+
+
+def test_canonical_phase_state_is_exact_fixed_home_with_zero_velocities():
+    target = torch.tensor([PLANAR_PUSHING_INITIAL_JOINT_POSITION])
+    puck_quaternion = torch.tensor([[0.0, 0.0, 0.0, 2.0]])
+
+    states = canonical_phase_states(target, puck_quaternion)
+
+    torch.testing.assert_close(states["joint_position"], target)
+    torch.testing.assert_close(states["joint_target"], target)
+    torch.testing.assert_close(states["joint_velocity"], torch.zeros_like(target))
+    torch.testing.assert_close(states["puck_pose"][0, :3], torch.tensor(PUCK_INITIAL_POSITION))
+    torch.testing.assert_close(states["puck_pose"][0, 3:7], torch.tensor([0.0, 0.0, 0.0, 1.0]))
+    torch.testing.assert_close(states["puck_velocity"], torch.zeros(1, 6))
+    assert states["phase"].tolist() == [0]
+    assert states["difficulty"].tolist() == [0.0]
+
+
+def test_post_restore_validation_rejects_pose_drift_and_residual_motion():
+    canonical_joint = torch.zeros(3, 6)
+    canonical_puck = torch.tensor([[0.2, 0.14, 0.045, 0.0, 0.0, 0.0, 1.0]]).repeat(3, 1)
+    measured_joint = canonical_joint.clone()
+    measured_joint[1, 0] = 0.02
+    joint_velocity = torch.zeros(3, 6)
+    measured_puck = canonical_puck.clone()
+    measured_puck[2, 0] += 0.003
+    puck_velocity = torch.zeros(3, 6)
+
+    metrics = canonical_post_restore_metrics(
+        measured_joint,
+        joint_velocity,
+        measured_puck,
+        puck_velocity,
+        canonical_joint,
+        canonical_puck,
+    )
+    valid = canonical_post_restore_mask(
+        metrics,
+        joint_position_drift_max=0.01,
+        puck_position_drift_max=0.001,
+        puck_orientation_drift_max=0.01,
+        joint_speed_max=0.02,
+        puck_linear_speed_max=0.001,
+        puck_angular_speed_max=0.005,
+    )
+
+    torch.testing.assert_close(metrics["joint_position_drift"], torch.tensor([0.0, 0.02, 0.0]))
+    torch.testing.assert_close(metrics["puck_position_drift"], torch.tensor([0.0, 0.0, 0.003]))
+    assert valid.tolist() == [True, False, False]
 
 
 def test_local_tcp_targets_do_not_include_clone_world_origins():

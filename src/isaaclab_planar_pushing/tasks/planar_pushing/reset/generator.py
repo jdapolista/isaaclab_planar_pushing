@@ -4,8 +4,8 @@
 
 """Physics-validated reset generation for the SO-101 planar-pushing task.
 
-The generator deliberately records all six phases from one connected rollout.  It never
-teleports the robot or puck between phase samples.
+Phase 0 is a separately settled, fixed canonical home state. Phases 1–5 are
+recorded from one connected physical rollout with varied initial puck XY.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ class GeneratorCfg:
     puck_xy_half_range: float = CANONICAL_PUCK_XY_HALF_RANGE
     tcp_height: float = 0.055
     behind_offset: float = 0.050
-    approach_step: float = 0.004
+    approach_step: float = 0.002
     push_step: float = 0.004
     through_goal: float = 0.020
     reset_settle_steps: int = 20
@@ -56,7 +56,7 @@ class GeneratorCfg:
     move_steps: int = 18
     contact_settle_steps: int = 4
     success_stable_steps: int = 10
-    max_attempts: int = 48
+    max_attempts: int = 256
     ik_seeds: int = 48
     ik_iterations: int = 100
     ik_noise_std: float = 0.55
@@ -64,6 +64,12 @@ class GeneratorCfg:
     ik_joint_margin: float = 0.005
     contact_force_threshold: float = 0.05
     max_contact_force: float = 25.0
+    canonical_joint_position_drift_max: float = 0.005
+    canonical_puck_position_drift_max: float = 0.0001
+    canonical_puck_orientation_drift_max: float = 0.001
+    canonical_joint_speed_max: float = 0.020
+    canonical_puck_linear_speed_max: float = 0.001
+    canonical_puck_angular_speed_max: float = 0.005
     monotonic_tolerance: float = 0.005
     lateral_tolerance: float = 0.050
     success_tolerance: float = PUCK_SUCCESS_TOLERANCE
@@ -101,6 +107,12 @@ class GeneratorCfg:
             "ik_position_tolerance",
             "contact_force_threshold",
             "max_contact_force",
+            "canonical_joint_position_drift_max",
+            "canonical_puck_position_drift_max",
+            "canonical_puck_orientation_drift_max",
+            "canonical_joint_speed_max",
+            "canonical_puck_linear_speed_max",
+            "canonical_puck_angular_speed_max",
             "lateral_tolerance",
             "success_tolerance",
             "success_max_speed",
@@ -182,6 +194,70 @@ def update_force_envelope(
     return updated, monitored & (observed > limit)
 
 
+def canonical_post_restore_metrics(
+    measured_joint_position: torch.Tensor,
+    measured_joint_velocity: torch.Tensor,
+    measured_puck_pose: torch.Tensor,
+    measured_puck_velocity: torch.Tensor,
+    canonical_joint_position: torch.Tensor,
+    canonical_puck_pose: torch.Tensor,
+) -> dict[str, torch.Tensor]:
+    """Measure drift and residual motion after restoring and settling the exact canonical state."""
+    measured_quaternion = torch.nn.functional.normalize(measured_puck_pose[:, 3:7], dim=-1)
+    canonical_quaternion = torch.nn.functional.normalize(canonical_puck_pose[:, 3:7], dim=-1)
+    quaternion_dot = (measured_quaternion * canonical_quaternion).sum(-1).abs().clamp(max=1.0)
+    return {
+        "joint_position_drift": torch.linalg.vector_norm(measured_joint_position - canonical_joint_position, dim=-1),
+        "puck_position_drift": torch.linalg.vector_norm(measured_puck_pose[:, :3] - canonical_puck_pose[:, :3], dim=-1),
+        "puck_orientation_drift": 2.0 * torch.acos(quaternion_dot),
+        "joint_speed": torch.linalg.vector_norm(measured_joint_velocity, dim=-1),
+        "puck_linear_speed": torch.linalg.vector_norm(measured_puck_velocity[:, :3], dim=-1),
+        "puck_angular_speed": torch.linalg.vector_norm(measured_puck_velocity[:, 3:], dim=-1),
+    }
+
+
+def canonical_post_restore_mask(
+    metrics: dict[str, torch.Tensor],
+    *,
+    joint_position_drift_max: float,
+    puck_position_drift_max: float,
+    puck_orientation_drift_max: float,
+    joint_speed_max: float,
+    puck_linear_speed_max: float,
+    puck_angular_speed_max: float,
+) -> torch.Tensor:
+    """Return rows whose post-restore drift and motion satisfy every canonical bound."""
+    return (
+        (metrics["joint_position_drift"] <= joint_position_drift_max)
+        & (metrics["puck_position_drift"] <= puck_position_drift_max)
+        & (metrics["puck_orientation_drift"] <= puck_orientation_drift_max)
+        & (metrics["joint_speed"] <= joint_speed_max)
+        & (metrics["puck_linear_speed"] <= puck_linear_speed_max)
+        & (metrics["puck_angular_speed"] <= puck_angular_speed_max)
+    )
+
+
+def canonical_phase_states(
+    joint_target: torch.Tensor,
+    puck_quaternion: torch.Tensor,
+) -> dict[str, torch.Tensor]:
+    """Build an exact, internally coherent zero-velocity canonical phase-0 reset."""
+    count = joint_target.shape[0]
+    normalized_quaternion = torch.nn.functional.normalize(puck_quaternion, dim=-1)
+    puck_pose = joint_target.new_zeros((count, 7))
+    puck_pose[:, :3] = joint_target.new_tensor(PUCK_INITIAL_POSITION)
+    puck_pose[:, 3:7] = normalized_quaternion
+    return {
+        "joint_position": joint_target.clone(),
+        "joint_velocity": torch.zeros_like(joint_target),
+        "joint_target": joint_target.clone(),
+        "puck_pose": puck_pose,
+        "puck_velocity": joint_target.new_zeros((count, 6)),
+        "phase": torch.zeros(count, device=joint_target.device, dtype=torch.long),
+        "difficulty": torch.zeros(count, device=joint_target.device),
+    }
+
+
 def active_rollout_mask(
     valid: torch.Tensor, completed: torch.Tensor, travelled: torch.Tensor, path_distance: torch.Tensor
 ) -> torch.Tensor:
@@ -223,11 +299,12 @@ def _build_parser(*, launcher: bool) -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--puck-xy-half-range", type=float, default=CANONICAL_PUCK_XY_HALF_RANGE)
     parser.add_argument("--tcp-height", type=float, default=0.055)
+    parser.add_argument("--approach-step", type=float, default=0.002)
     parser.add_argument("--reset-settle-steps", type=int, default=20)
     parser.add_argument("--close-steps", type=int, default=45)
     parser.add_argument("--move-steps", type=int, default=18)
     parser.add_argument("--contact-settle-steps", type=int, default=4)
-    parser.add_argument("--max-attempts", type=int, default=48)
+    parser.add_argument("--max-attempts", type=int, default=256)
     parser.add_argument("--ik-seeds", type=int, default=48)
     parser.add_argument("--ik-iterations", type=int, default=100)
     parser.add_argument("--ik-noise-std", type=float, default=0.55)
@@ -235,6 +312,12 @@ def _build_parser(*, launcher: bool) -> argparse.ArgumentParser:
     parser.add_argument("--ik-joint-margin", type=float, default=0.005)
     parser.add_argument("--contact-force-threshold", type=float, default=0.05)
     parser.add_argument("--max-contact-force", type=float, default=25.0)
+    parser.add_argument("--canonical-joint-position-drift-max", type=float, default=0.005)
+    parser.add_argument("--canonical-puck-position-drift-max", type=float, default=0.0001)
+    parser.add_argument("--canonical-puck-orientation-drift-max", type=float, default=0.001)
+    parser.add_argument("--canonical-joint-speed-max", type=float, default=0.020)
+    parser.add_argument("--canonical-puck-linear-speed-max", type=float, default=0.001)
+    parser.add_argument("--canonical-puck-angular-speed-max", type=float, default=0.005)
     parser.add_argument("--monotonic-tolerance", type=float, default=0.005)
     parser.add_argument("--lateral-tolerance", type=float, default=0.050)
     parser.add_argument("--early-progress", type=float, nargs=2, default=(0.10, 0.38))
@@ -256,6 +339,7 @@ def _cfg_from_args(args: argparse.Namespace) -> GeneratorCfg:
         seed=args.seed,
         puck_xy_half_range=args.puck_xy_half_range,
         tcp_height=args.tcp_height,
+        approach_step=args.approach_step,
         reset_settle_steps=args.reset_settle_steps,
         close_steps=args.close_steps,
         move_steps=args.move_steps,
@@ -268,6 +352,12 @@ def _cfg_from_args(args: argparse.Namespace) -> GeneratorCfg:
         ik_joint_margin=args.ik_joint_margin,
         contact_force_threshold=args.contact_force_threshold,
         max_contact_force=args.max_contact_force,
+        canonical_joint_position_drift_max=args.canonical_joint_position_drift_max,
+        canonical_puck_position_drift_max=args.canonical_puck_position_drift_max,
+        canonical_puck_orientation_drift_max=args.canonical_puck_orientation_drift_max,
+        canonical_joint_speed_max=args.canonical_joint_speed_max,
+        canonical_puck_linear_speed_max=args.canonical_puck_linear_speed_max,
+        canonical_puck_angular_speed_max=args.canonical_puck_angular_speed_max,
         monotonic_tolerance=args.monotonic_tolerance,
         lateral_tolerance=args.lateral_tolerance,
         early_progress=tuple(args.early_progress),
@@ -299,7 +389,7 @@ def _tensor(value: Any) -> torch.Tensor:
 
 
 class _Generator:
-    """Newton IK sweep and connected physical rollout recorder."""
+    """Canonical-home validator and connected physical rollout recorder."""
 
     def __init__(self, env, cfg: GeneratorCfg):
         self.env = env
@@ -319,7 +409,7 @@ class _Generator:
         self._close_and_measure_tcp()
         self._build_ik()
 
-    def _write_initial_state(self) -> None:
+    def _write_initial_state(self, *, varied_puck: bool) -> torch.Tensor:
         joint = self.zeros.new_tensor(PLANAR_PUSHING_INITIAL_JOINT_POSITION).expand(self.num_envs, -1).clone()
         joint[:, -1] = GRASP_GRIPPER_POSITION
         self.robot.write_joint_position_to_sim_index(position=joint)
@@ -327,10 +417,11 @@ class _Generator:
         self.robot.set_joint_position_target_index(target=joint)
         pose = _tensor(self.puck.data.default_root_pose).clone()
         pose[:, :3] = self.zeros.new_tensor(PUCK_INITIAL_POSITION)
-        variation = torch.empty((self.num_envs, 2), device=self.device).uniform_(
-            -self.cfg.puck_xy_half_range, self.cfg.puck_xy_half_range, generator=self.random
-        )
-        pose[:, :2] += variation
+        if varied_puck:
+            variation = torch.empty((self.num_envs, 2), device=self.device).uniform_(
+                -self.cfg.puck_xy_half_range, self.cfg.puck_xy_half_range, generator=self.random
+            )
+            pose[:, :2] += variation
         pose[:, :3] += self.env.scene.env_origins
         self.puck.write_root_pose_to_sim_index(root_pose=pose)
         self.puck.write_root_velocity_to_sim_index(root_velocity=self.zeros)
@@ -338,11 +429,12 @@ class _Generator:
         self.env.sim.forward()
         self.env.scene.update(self.env.physics_dt)
         self._simulate(self.cfg.reset_settle_steps, joint)
+        return joint
 
     def _close_and_measure_tcp(self) -> None:
         from isaaclab.utils.math import quat_apply_inverse
 
-        self._write_initial_state()
+        self._write_initial_state(varied_puck=False)
         closed = _tensor(self.robot.data.joint_pos).clone()
         closed[:, -1] = GRASP_GRIPPER_POSITION
         self._move_robot(closed, self.cfg.close_steps)
@@ -556,16 +648,65 @@ class _Generator:
         }
 
     def _attempt(self, attempt: int) -> list[dict[int, dict[str, torch.Tensor]]]:
-        self._write_initial_state()
+        canonical_target = self._write_initial_state(varied_puck=False)
+        canonical_quaternion = _tensor(self.puck.data.default_root_pose)[:, 3:7].clone()
+        canonical_states = canonical_phase_states(canonical_target, canonical_quaternion)
+        measured_joint_position = _tensor(self.robot.data.joint_pos).clone()
+        measured_joint_velocity = _tensor(self.robot.data.joint_vel).clone()
+        measured_puck_pose = torch.cat(
+            (
+                _tensor(self.puck.data.root_pos_w) - self.env.scene.env_origins,
+                _tensor(self.puck.data.root_quat_w),
+            ),
+            dim=-1,
+        ).clone()
+        measured_puck_velocity = torch.cat(
+            (_tensor(self.puck.data.root_lin_vel_w), _tensor(self.puck.data.root_ang_vel_w)), dim=-1
+        ).clone()
+        canonical_metrics = canonical_post_restore_metrics(
+            measured_joint_position,
+            measured_joint_velocity,
+            measured_puck_pose,
+            measured_puck_velocity,
+            canonical_states["joint_position"],
+            canonical_states["puck_pose"],
+        )
+        canonical_valid = canonical_post_restore_mask(
+            canonical_metrics,
+            joint_position_drift_max=self.cfg.canonical_joint_position_drift_max,
+            puck_position_drift_max=self.cfg.canonical_puck_position_drift_max,
+            puck_orientation_drift_max=self.cfg.canonical_puck_orientation_drift_max,
+            joint_speed_max=self.cfg.canonical_joint_speed_max,
+            puck_linear_speed_max=self.cfg.canonical_puck_linear_speed_max,
+            puck_angular_speed_max=self.cfg.canonical_puck_angular_speed_max,
+        )
+        diagnostic_names = {
+            "joint_position_drift": "canonical_validation_max_joint_position_drift_rad",
+            "puck_position_drift": "canonical_validation_max_puck_position_drift_m",
+            "puck_orientation_drift": "canonical_validation_max_puck_orientation_drift_rad",
+            "joint_speed": "canonical_validation_max_joint_speed_rad_s",
+            "puck_linear_speed": "canonical_validation_max_puck_linear_speed_m_s",
+            "puck_angular_speed": "canonical_validation_max_puck_angular_speed_rad_s",
+        }
+        for metric_name, diagnostic_name in diagnostic_names.items():
+            self.diagnostics[diagnostic_name] = max(
+                self.diagnostics.get(diagnostic_name, 0.0),
+                float(canonical_metrics[metric_name].max()),
+            )
+
+        self._write_initial_state(varied_puck=True)
         start_xy = _tensor(self.puck.data.root_pos_w)[:, :2] - self.env.scene.env_origins[:, :2]
         goal_xy = start_xy.new_tensor(GOAL_POSITION[:2]).expand_as(start_xy)
         direction = goal_xy - start_xy
         direction /= torch.linalg.vector_norm(direction, dim=-1, keepdim=True)
         target = _tensor(self.robot.data.joint_pos).clone()
-        valid = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
+        valid = canonical_valid.clone()
         captured: list[dict[int, dict[str, torch.Tensor]]] = [dict() for _ in range(self.num_envs)]
         contact_rejected = torch.zeros_like(valid)
+        approach_force_rejected = torch.zeros_like(valid)
         push_force_rejected = torch.zeros_like(valid)
+        unsafe_rejected = torch.zeros_like(valid)
+        monotonic_rejected = torch.zeros_like(valid)
         trajectory_max_force = torch.zeros(self.num_envs, device=self.device)
 
         behind = start_xy - self.cfg.behind_offset * direction
@@ -573,13 +714,14 @@ class _Generator:
         valid &= solved
         self._move_robot(target, self.cfg.move_steps)
         measurement = self._measurement(start_xy)
-        trajectory_max_force, _ = update_force_envelope(
+        trajectory_max_force, force_rejected = update_force_envelope(
             trajectory_max_force, measurement["contact_force"], valid, self.cfg.max_contact_force
         )
+        approach_force_rejected |= force_rejected
+        valid &= ~force_rejected
+        unsafe_rejected |= valid & ~measurement["safe"]
+        contact_rejected |= valid & measurement["contact"]
         valid &= measurement["safe"] & ~measurement["contact"]
-        for env_id in torch.where(valid)[0].tolist():
-            captured[env_id][0] = self._snapshot(env_id, 0, target, 0.0)
-
         distance_to_center = self.cfg.behind_offset
         contact_seen = torch.zeros_like(valid)
         pending = torch.zeros_like(valid)
@@ -606,9 +748,16 @@ class _Generator:
                 target = torch.where(held.unsqueeze(-1), target, proposed)
                 self._simulate(1, target)
                 measurement = self._measurement(start_xy)
-                trajectory_max_force, _ = update_force_envelope(
-                    trajectory_max_force, measurement["contact_force"], valid, self.cfg.max_contact_force
+                monitored = valid.clone()
+                trajectory_max_force, force_rejected = update_force_envelope(
+                    trajectory_max_force,
+                    measurement["contact_force"],
+                    monitored,
+                    self.cfg.max_contact_force,
                 )
+                approach_force_rejected |= force_rejected
+                valid &= ~force_rejected
+                unsafe_rejected |= valid & ~measurement["safe"]
                 valid &= measurement["safe"]
 
                 previously_pending = pending.clone()
@@ -679,7 +828,7 @@ class _Generator:
         hold_physics_steps = 0
 
         def advance_push_physics(command: torch.Tensor) -> dict[str, torch.Tensor]:
-            nonlocal valid, stable, completed, push_force_rejected
+            nonlocal valid, stable, completed, push_force_rejected, unsafe_rejected
             nonlocal trajectory_max_force, push_physics_steps, control_samples
             monitored = valid & ~completed
             self._simulate(1, command)
@@ -691,6 +840,7 @@ class _Generator:
                 self.cfg.max_contact_force,
             )
             push_force_rejected |= force_rejected
+            unsafe_rejected |= monitored & ~current["safe"]
             valid &= ~monitored | (current["safe"] & ~force_rejected)
             push_physics_steps += 1
             if is_control_boundary(push_physics_steps, self.control_step_ratio):
@@ -729,6 +879,7 @@ class _Generator:
             target = command_target
             monotonic = measurement["progress"] + self.cfg.monotonic_tolerance >= previous_progress
             endpoint_live = active & valid & ~completed
+            monotonic_rejected |= endpoint_live & ~monotonic
             valid &= ~endpoint_live | monotonic
             previous_progress = torch.where(
                 active, torch.maximum(previous_progress, measurement["progress"]), previous_progress
@@ -754,9 +905,17 @@ class _Generator:
             active = active_rollout_mask(valid, completed, travelled, path_distance)
 
         physical_success = completed
-        complete_rollouts = [
-            captured[index] for index in torch.where(physical_success)[0].tolist() if len(captured[index]) == 6
-        ]
+        for env_id in torch.where(physical_success)[0].tolist():
+            if all(phase in captured[env_id] for phase in range(1, len(PHASE_NAMES))):
+                captured[env_id][0] = {name: value[env_id].detach().clone() for name, value in canonical_states.items()}
+        complete_ids = [index for index in torch.where(physical_success)[0].tolist() if len(captured[index]) == 6]
+        complete_rollouts = [captured[index] for index in complete_ids]
+        accepted_force_max = float(trajectory_max_force[complete_ids].max()) if complete_ids else 0.0
+        if accepted_force_max > self.cfg.max_contact_force:
+            raise RuntimeError(
+                f"Internal validation error: accepted rollout force {accepted_force_max:.6f} N exceeds "
+                f"{self.cfg.max_contact_force:.6f} N"
+            )
         missing_phase_counts = dict(self.diagnostics.get("missing_phase_counts", {}))
         incomplete = 0
         for env_id in torch.where(physical_success)[0].tolist():
@@ -780,6 +939,14 @@ class _Generator:
             max_contact_force_n=max(
                 self.diagnostics.get("max_contact_force_n", 0.0), float(trajectory_max_force.max())
             ),
+            all_attempt_max_contact_force_n=max(
+                self.diagnostics.get("all_attempt_max_contact_force_n", 0.0),
+                float(trajectory_max_force.max()),
+            ),
+            accepted_rollout_max_contact_force_n=max(
+                self.diagnostics.get("accepted_rollout_max_contact_force_n", 0.0),
+                accepted_force_max,
+            ),
             push_physics_steps=self.diagnostics.get("push_physics_steps", 0) + push_physics_steps,
             hold_physics_steps=self.diagnostics.get("hold_physics_steps", 0) + hold_physics_steps,
             control_boundary_samples=self.diagnostics.get("control_boundary_samples", 0) + control_samples,
@@ -788,8 +955,16 @@ class _Generator:
             complete_six_phase_rollouts=self.diagnostics.get("complete_six_phase_rollouts", 0) + len(complete_rollouts),
             incomplete_physical_successes=self.diagnostics.get("incomplete_physical_successes", 0) + incomplete,
             missing_phase_counts=missing_phase_counts,
+            attempted_opportunities=self.diagnostics.get("attempted_opportunities", 0) + self.num_envs,
+            canonical_unsettled_rejections=self.diagnostics.get("canonical_unsettled_rejections", 0)
+            + int((~canonical_valid).sum()),
             contact_rejections=self.diagnostics.get("contact_rejections", 0) + int(contact_rejected.sum()),
+            approach_force_rejections=self.diagnostics.get("approach_force_rejections", 0)
+            + int(approach_force_rejected.sum()),
             push_force_rejections=self.diagnostics.get("push_force_rejections", 0) + int(push_force_rejected.sum()),
+            unsafe_state_rejections=self.diagnostics.get("unsafe_state_rejections", 0) + int(unsafe_rejected.sum()),
+            monotonic_progress_rejections=self.diagnostics.get("monotonic_progress_rejections", 0)
+            + int(monotonic_rejected.sum()),
             unstable_goal_rejections=self.diagnostics.get("unstable_goal_rejections", 0)
             + int(exhausted_without_success.sum()),
             attempt=attempt + 1,
@@ -821,11 +996,15 @@ class _Generator:
                 break
         if accepted < self.cfg.rows_per_phase:
             rejection_summary = {
+                "canonical_unsettled": self.diagnostics.get("canonical_unsettled_rejections", 0),
                 "ik_nonfinite": self.diagnostics.get("ik_reject_nonfinite", 0),
                 "ik_position": self.diagnostics.get("ik_reject_position", 0),
                 "ik_joint_margin": self.diagnostics.get("ik_reject_joint_margin", 0),
                 "contact": self.diagnostics.get("contact_rejections", 0),
+                "approach_force": self.diagnostics.get("approach_force_rejections", 0),
                 "push_force": self.diagnostics.get("push_force_rejections", 0),
+                "unsafe_state": self.diagnostics.get("unsafe_state_rejections", 0),
+                "nonmonotonic_progress": self.diagnostics.get("monotonic_progress_rejections", 0),
                 "unstable_goal": self.diagnostics.get("unstable_goal_rejections", 0),
                 "incomplete_phase_capture": self.diagnostics.get("incomplete_physical_successes", 0),
             }
@@ -859,7 +1038,10 @@ def generate_main(argv: list[str] | None = None) -> int:
         generator=metadata,
         validation={
             "physics": args.presets,
-            "connected_rollout": True,
+            "phase0_semantics": "exact_fixed_zero_velocity_canonical_reset",
+            "phase0_validation": "write_exact_state_then_measure_post_restore_drift_and_settlement",
+            "connected_rollout_phases": list(PHASE_NAMES[1:]),
+            "puck_xy_variation_applies_to_phases": list(PHASE_NAMES[1:]),
             "stable_success_predicate": True,
             "diagnostics": diagnostics,
         },

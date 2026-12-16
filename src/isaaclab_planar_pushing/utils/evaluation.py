@@ -26,6 +26,9 @@ from typing import Any
 
 import torch
 
+from isaaclab_planar_pushing.assets import PLANAR_PUSHING_RESET_DATASET
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.dataset import load_reset_dataset
+
 DEFAULT_EVALUATION_EPISODES = 100
 """Default exact evaluation size."""
 
@@ -42,6 +45,12 @@ _PRIMARY_OUTCOME_PRECEDENCE = ("success", "puck_lost", "unstable", "timeout", "o
 def install_episode_counter() -> list[str]:
     """Stop play after exactly one first episode from each requested environment."""
     return _install_episode_counter(EVALUATION_EPISODES)
+
+
+def install_exhaustive_episode_counter() -> list[str]:
+    """Evaluate every bundled phase-0 reset row exactly once."""
+    phase0_rows, _ = _phase0_contract(PLANAR_PUSHING_RESET_DATASET)
+    return _install_episode_counter(len(phase0_rows), exhaustive=True)
 
 
 def _tensor(value: Any) -> torch.Tensor:
@@ -176,7 +185,62 @@ def _primary_outcome(success: bool, puck_lost: bool, unstable: bool, timeout: bo
     return "other"
 
 
-def _install_episode_counter(target: int) -> list[str]:
+def _phase0_contract(dataset_path: str | Path) -> tuple[list[int], list[int] | None]:
+    """Return the phase-0 row indices and genuine source IDs from a validated artifact."""
+    artifact = load_reset_dataset(dataset_path, device="cpu")
+    states = artifact["states"]
+    rows = (states["phase"] == 0).nonzero(as_tuple=False).squeeze(-1).tolist()
+    source_ids = states["source_id"][rows].tolist() if artifact["provenance"]["known"] else None
+    return rows, source_ids
+
+
+def _validate_exhaustive_home_starts(
+    env: Any,
+    target: int,
+    reset_rows: list[int],
+    reset_source_ids: list[int] | None,
+    reset_artifact_metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Prove that sequential evaluation assigned every phase-0 row and source exactly once."""
+    reset_cfg = getattr(getattr(env.cfg, "events", None), "reset_from_dataset", None)
+    params = getattr(reset_cfg, "params", None)
+    if not isinstance(params, dict) or params.get("sequential") is not True:
+        raise RuntimeError(
+            "Exhaustive evaluation requires env.events.reset_from_dataset.params.sequential=true on the command line."
+        )
+    dataset_path = params.get("dataset_path")
+    if not isinstance(dataset_path, str | Path):
+        raise RuntimeError("Exhaustive evaluation requires the active reset event to expose dataset_path.")
+    if not reset_artifact_metadata.get("known", False):
+        raise RuntimeError("Exhaustive evaluation requires schema-v2 reset provenance and genuine source IDs.")
+
+    expected_rows, expected_source_ids = _phase0_contract(dataset_path)
+    if target != len(expected_rows):
+        raise RuntimeError(
+            f"Exhaustive evaluation requires --num_envs {len(expected_rows)} for every phase-0 row; got {target}."
+        )
+    if sorted(reset_rows) != expected_rows:
+        raise RuntimeError("Exhaustive evaluation did not assign every phase-0 reset row exactly once.")
+    if reset_source_ids is None or expected_source_ids is None:
+        raise RuntimeError("Exhaustive evaluation requires genuine phase-0 source IDs.")
+    if sorted(reset_source_ids) != sorted(expected_source_ids):
+        raise RuntimeError("Exhaustive evaluation did not assign every phase-0 source ID exactly once.")
+
+    return {
+        "required": True,
+        "sequential": True,
+        "expected_phase0_rows": len(expected_rows),
+        "observed_reset_rows": len(reset_rows),
+        "unique_reset_rows": len(set(reset_rows)),
+        "expected_source_ids": len(expected_source_ids),
+        "observed_source_ids": len(reset_source_ids),
+        "unique_source_ids": len(set(reset_source_ids)),
+        "all_phase0_rows_exactly_once": True,
+        "all_source_ids_exactly_once": True,
+    }
+
+
+def _install_episode_counter(target: int, *, exhaustive: bool = False) -> list[str]:
     """Patch the RSL-RL wrapper and count each environment's first completed episode once."""
     if target <= 0:
         raise ValueError("Evaluation episode count must be positive")
@@ -202,7 +266,9 @@ def _install_episode_counter(target: int) -> list[str]:
     counted: torch.Tensor | None = None
     reset_rows: list[int] | None = None
     reset_phases: list[int] | None = None
+    reset_source_ids: list[int] | None = None
     reset_puck_poses: list[list[float]] | None = None
+    reset_artifact_metadata: dict[str, Any] | None = None
     min_goal_distance: torch.Tensor | None = None
     contact_acquired: torch.Tensor | None = None
     first_contact_step: torch.Tensor | None = None
@@ -216,7 +282,7 @@ def _install_episode_counter(target: int) -> list[str]:
     outcomes: list[dict[str, Any]] = []
 
     def counted_step(self, actions):
-        nonlocal counted, reset_rows, reset_phases, reset_puck_poses
+        nonlocal counted, reset_rows, reset_phases, reset_source_ids, reset_puck_poses, reset_artifact_metadata
         nonlocal min_goal_distance, contact_acquired, first_contact_step, goal_entered, peak_force
         nonlocal action_rate_sum, previous_actions, elapsed_steps, runtime, success_contract
 
@@ -234,15 +300,23 @@ def _install_episode_counter(target: int) -> list[str]:
                 if not hasattr(env, name)
             ]
             if missing:
-                raise RuntimeError("Exact evaluation requires canonical reset metadata: missing " + ", ".join(missing))
+                raise RuntimeError("Exact evaluation requires home-start reset metadata: missing " + ", ".join(missing))
             reset_rows = _tensor(env._so101_reset_row).detach().cpu().tolist()
             reset_phases = _tensor(env._so101_reset_phase).detach().cpu().tolist()
+            reset_artifact_metadata = getattr(env, "_so101_reset_artifact_metadata", None)
+            if not isinstance(reset_artifact_metadata, dict):
+                raise RuntimeError("Exact evaluation requires reset artifact schema/start-semantics metadata.")
+            provenance_known = bool(reset_artifact_metadata.get("known", False))
+            if provenance_known:
+                if not hasattr(env, "_so101_reset_source_id"):
+                    raise RuntimeError("Schema-v2 evaluation requires genuine phase-0 source IDs.")
+                reset_source_ids = _tensor(env._so101_reset_source_id).detach().cpu().tolist()
             reset_puck_poses = _tensor(env._so101_reset_puck_pose).detach().cpu().tolist()
-            noncanonical = [index for index, phase in enumerate(reset_phases) if phase != 0]
-            if noncanonical:
-                preview = noncanonical[:8]
+            nonhome = [index for index, phase in enumerate(reset_phases) if phase != 0]
+            if nonhome:
+                preview = nonhome[:8]
                 raise RuntimeError(
-                    "Exact evaluation requires canonical phase-0 starts; "
+                    "Exact evaluation requires phase-0 variable home starts; "
                     f"found nonzero reset phases in environment(s) {preview}."
                 )
 
@@ -258,11 +332,19 @@ def _install_episode_counter(target: int) -> list[str]:
             previous_actions = torch.zeros_like(actions)
             elapsed_steps = torch.zeros(self.num_envs, dtype=torch.long, device=device)
             runtime = _runtime_metadata(env, success_contract)
-            runtime["canonical_starts"] = {
+            runtime["home_starts"] = {
                 "required_phase": 0,
                 "all_phase_zero": True,
+                "variable_puck_xy": reset_artifact_metadata.get("start_semantics")
+                == "independent_measured_variable_home",
                 "reset_rows_recorded": len(reset_rows),
+                "source_ids_recorded": len(reset_source_ids) if reset_source_ids is not None else 0,
+                "artifact": reset_artifact_metadata,
             }
+            if exhaustive:
+                runtime["home_starts"]["exhaustive_coverage"] = _validate_exhaustive_home_starts(
+                    env, target, reset_rows, reset_source_ids, reset_artifact_metadata
+                )
 
         assert counted is not None
         assert min_goal_distance is not None
@@ -328,6 +410,7 @@ def _install_episode_counter(target: int) -> list[str]:
                     "env_id": env_id,
                     "reset_row": reset_rows[env_id] if reset_rows is not None else None,
                     "reset_phase": reset_phases[env_id] if reset_phases is not None else None,
+                    "reset_source_id": reset_source_ids[env_id] if reset_source_ids is not None else None,
                     "initial_puck_pose": reset_puck_poses[env_id] if reset_puck_poses is not None else None,
                     "primary_outcome": primary,
                     "raw_flags": raw_flags,

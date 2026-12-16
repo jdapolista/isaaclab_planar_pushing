@@ -68,7 +68,14 @@ class ResetFromDataset(ManagerTermBase):
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
-        self.states = load_reset_dataset(cfg.params["dataset_path"], device=env.device)["states"]
+        artifact = load_reset_dataset(cfg.params["dataset_path"], device=env.device)
+        self.states = artifact["states"]
+        self.provenance = dict(artifact["provenance"])
+        env._so101_reset_artifact_metadata = {
+            "schema_version": artifact["schema_version"],
+            "source_schema_version": artifact.get("source_schema_version", artifact["schema_version"]),
+            **self.provenance,
+        }
         self.row_weights = phase_balanced_row_weights(self.states["phase"], cfg.params["phase_weights"])
         self.sequential_rows = self.row_weights.nonzero().flatten()
         if len(self.sequential_rows) == 0:
@@ -107,11 +114,14 @@ class ResetFromDataset(ManagerTermBase):
         puck.write_root_pose_to_sim_index(root_pose=world_puck_pose, env_ids=ids)
         puck.write_root_velocity_to_sim_index(root_velocity=states["puck_velocity"], env_ids=ids)
 
-        for name, value in (
+        reset_metadata = [
             ("row", rows),
             ("phase", states["phase"]),
             ("puck_pose", local_puck_pose),
-        ):
+        ]
+        if self.provenance["known"]:
+            reset_metadata.append(("source_id", states["source_id"]))
+        for name, value in reset_metadata:
             attribute = f"_so101_reset_{name}"
             if not hasattr(env, attribute):
                 setattr(env, attribute, value.new_zeros((env.num_envs, *value.shape[1:])))

@@ -29,7 +29,7 @@ from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     SO101PlanarPushingEnvCfg,
     _remove_non_gripper_colliders,
 )
-from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, HOME_START
 
 TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
 
@@ -105,12 +105,12 @@ def test_state_runner_observation_groups_exist():
 
 
 @pytest.mark.parametrize("presets", [(), ("sim2real",)])
-def test_play_uses_canonical_starts_and_caps_parallel_environments(presets):
+def test_play_uses_variable_home_starts_and_caps_parallel_environments(presets):
     cfg = _state(*presets)
     cfg.scene.num_envs = 1024
     cfg.play_mode()
     assert cfg.scene.num_envs == 16
-    assert cfg.events.reset_from_dataset.params["phase_weights"] == CANONICAL_START
+    assert cfg.events.reset_from_dataset.params["phase_weights"] == HOME_START
     assert cfg.events.reset_from_dataset.params["sequential"] is False
 
 

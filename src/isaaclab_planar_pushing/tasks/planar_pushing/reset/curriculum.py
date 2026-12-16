@@ -10,8 +10,8 @@ from __future__ import annotations
 #   0 home approach, 1 pre-contact, 2 contact, 3 early push, 4 late push, 5 near goal.
 # Every phase is a physics-validated state reached by executing the task from the home pose.
 
-CANONICAL_START = (1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-"""Evaluation and interactive play start every episode from the real robot's home approach."""
+HOME_START = (1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+"""Evaluation and interactive play use variable, visibility-validated home starts."""
 
 ALL_PHASES = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
 """Training samples every phase uniformly, independent of each phase's number of rows."""

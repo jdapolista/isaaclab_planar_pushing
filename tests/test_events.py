@@ -21,7 +21,7 @@ def _field(value: torch.Tensor) -> SimpleNamespace:
 
 
 def _reset_states() -> dict[str, torch.Tensor]:
-    rows = 6
+    rows = 768
     base = torch.arange(rows * 6, dtype=torch.float32).reshape(rows, 6)
     puck_pose = torch.zeros(rows, 7)
     puck_pose[:, :3] = torch.arange(rows, dtype=torch.float32)[:, None] + torch.tensor([0.1, 0.2, 0.3])
@@ -32,8 +32,9 @@ def _reset_states() -> dict[str, torch.Tensor]:
         "joint_target": base + 200.0,
         "puck_pose": puck_pose,
         "puck_velocity": base + 300.0,
-        "phase": torch.arange(rows),
+        "phase": torch.cat((torch.zeros(128, dtype=torch.long), torch.arange(1, 6).repeat(128))),
         "difficulty": torch.linspace(0.0, 1.0, rows),
+        "source_id": torch.cat((torch.arange(128), torch.arange(128, 256).repeat_interleave(5))),
     }
 
 
@@ -109,7 +110,7 @@ def test_dataset_reset_sequentially_restores_one_complete_row_and_only_selected_
 
     term(env, ids, **params, sequential=True)
 
-    rows = torch.tensor([1, 3])
+    rows = torch.tensor([128, 130])
     states = term.states
     robot = env.scene["robot"]
     expected_robot_calls = (
@@ -135,13 +136,22 @@ def test_dataset_reset_sequentially_restores_one_complete_row_and_only_selected_
 
     torch.testing.assert_close(env._so101_reset_row[ids], rows)
     torch.testing.assert_close(env._so101_reset_phase[ids], states["phase"][rows])
+    assert env._so101_reset_artifact_metadata == {
+        "schema_version": 2,
+        "source_schema_version": 2,
+        "known": True,
+        "layout": "phase0_bank_then_phase1_5_groups",
+        "start_semantics": "independent_measured_variable_home",
+        "phase0_connected_to_later": False,
+        "later_phases_connected": True,
+    }
     torch.testing.assert_close(env._so101_reset_puck_pose[ids], local_pose)
     assert env._so101_reset_row[1].item() == -1
     assert env._so101_reset_phase[1].item() == -1
     torch.testing.assert_close(env._so101_reset_puck_pose[1], torch.full((7,), -1.0))
 
     term(env, torch.tensor([1]), **params, sequential=True)
-    assert env._so101_reset_row[1].item() == 1
+    assert env._so101_reset_row[1].item() == 133
 
 
 def test_dataset_reset_random_sampling_uses_balanced_weights(tmp_path, monkeypatch):

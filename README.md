@@ -7,17 +7,22 @@ critic receive robot state plus puck position, puck velocity, puck-to-goal displ
 contact force, and a contact flag. It uses five arm-joint actions with a fixed closed gripper and minimal-hybrid shaping:
 behind-puck progress, positive puck-to-goal proximity, stable success, puck-loss penalties, and light regularization.
 
-Every episode restores the robot and puck from the bundled, physics-validated six-phase reset dataset. The phases are
-`home_approach`, `pre_contact`, `contact`, `early_push`, `late_push`, and `near_goal`. Training assigns equal total
-probability mass to each phase, then divides that phase's mass uniformly among its rows, so phase sampling remains
-uniform even if phase row counts differ. Interactive play uses only canonical phase 0 and at most 16 parallel
-environments. The exact evaluator runs one canonical phase-0 first episode per environment, aggregates trajectory
-metrics from pre-step states so autoresets cannot contaminate them, and reports raw termination rates plus a mutually
-exclusive primary outcome (`success`, `puck_lost`, `unstable`, `timeout`, then `other`).
+Every episode restores the robot and puck from the bundled six-phase reset dataset. The phases are `home_approach`,
+`pre_contact`, `contact`, `early_push`, `late_push`, and `near_goal`. Training assigns equal total probability mass to
+each phase, then divides that phase's mass uniformly among its rows, so phase sampling remains uniform even if phase
+row counts differ. Interactive play uses phase-0 starts and at most 16 parallel environments. The exact evaluator runs
+one phase-0 first episode per environment, aggregates trajectory metrics from pre-step states so autoresets cannot
+contaminate them, and reports raw termination rates plus a mutually exclusive primary outcome (`success`, `puck_lost`,
+`unstable`, `timeout`, then `other`).
 
-Phase 0 has exact canonical joint positions and targets, exact fixed puck pose, and zero robot and puck velocities.
-Phases 1–5 are varied states captured along connected physical pushing rollouts; their initial puck positions vary and
-they are not alternate canonical starts.
+New schema-v2 artifacts use a deterministic decoupled layout: rows 0–127 are 128 independent measured phase-0 home
+sources, and rows 128–767 are 128 contiguous connected `[1,2,3,4,5]` physical trajectory-source groups. Phase 0 does
+not claim connection to any later group. Its immutable 4×4 policy-image quotas provide eight unique starts per bin
+over the principled region whose full projected and rendered puck silhouette has at least 8 pixels of crop clearance.
+Generator-only wrist-camera geometry and puck semantic segmentation verify containment, silhouette area, and coverage.
+Camera images and
+segmentation are validation-only and are never stored or exposed to the state teacher. Legacy schema-v1 artifacts are
+loaded with explicitly unknown connectivity/start semantics and never receive synthetic source IDs.
 
 
 ## Installation
@@ -66,7 +71,7 @@ SO101_EVALUATION_OUTPUT=/tmp/so101-planar-pushing-evaluation.json uv run isaacla
   --rl_library rsl_rl \
   --task Isaac-Planar-Pushing-SO101-v0 \
   --num_envs 100 --seed 42 \
-  --checkpoint logs/rsl_rl/so101_planar_pushing_state/2026-12-08_08-11-42_state-teacher/model_550.pt \
+  --checkpoint logs/rsl_rl/so101_planar_pushing_state/2026-12-15_14-18-19_visible-puck-starts-state-teacher/model_400.pt \
   --device cuda:0 --visualizer none \
   --external_callback isaaclab_planar_pushing.utils.evaluation.install_episode_counter \
   presets=newton_mjwarp
@@ -79,9 +84,35 @@ directories are rejected. Trajectory metrics sample the initial and policy-visib
 post-physics state that triggers termination is unavailable because the scene has already autoreset before the wrapper
 returns.
 
-The validated reset artifact is bundled at
-`src/isaaclab_planar_pushing/assets/data/planar_pushing/so101_planar_pushing_reset_dataset.pt`. Regenerate a dataset or
-view the bundled states in deterministic row order with:
+Run one episode from every bundled phase-0 source with:
+
+```bash
+SO101_EVALUATION_OUTPUT=logs/rsl_rl/so101_planar_pushing_state/2026-12-15_14-18-19_visible-puck-starts-state-teacher/evaluation_all_128_starts_model_400.json \
+uv run isaaclab play \
+  --rl_library rsl_rl \
+  --task Isaac-Planar-Pushing-SO101-v0 \
+  --num_envs 128 --seed 42 \
+  --checkpoint logs/rsl_rl/so101_planar_pushing_state/2026-12-15_14-18-19_visible-puck-starts-state-teacher/model_400.pt \
+  --device cuda:0 --visualizer none \
+  --external_callback isaaclab_planar_pushing.utils.evaluation.install_exhaustive_episode_counter \
+  env.events.reset_from_dataset.params.sequential=true \
+  presets=newton_mjwarp
+```
+
+The exhaustive callback derives the expected phase-0 count from the bundled artifact, then refuses to run unless the
+active reset event is sequential, the environment count matches, and every phase-0 row and schema-v2 source ID appears
+exactly once. The output JSON records these coverage checks under `runtime.home_starts.exhaustive_coverage`.
+
+The accepted state teacher is `model_400.pt` from the visible-start run above (SHA-256
+`9b9b39fb4f49e64280aadbf90ae7dfa7bb4bd8dbb7beb4d28c4a63e7aacd2470`). Its exhaustive evaluation succeeded on
+128/128 phase-0 sources with 100% contact and goal-entry rates, 5.532 s mean time to success, 10.697 N mean peak jaw
+contact force, and 0.0991 mean action-rate L2. Later checkpoints were faster but rougher; `model_799.pt` regressed to
+123/128, so checkpoint selectors such as `latest` must not be used for teacher-data generation.
+
+The repository bundles the validated decoupled schema-v2 reset artifact at
+`src/isaaclab_planar_pushing/assets/data/planar_pushing/so101_planar_pushing_reset_dataset.pt`. Its provenance records
+independent phase-0 sources and connected phase-1–5 groups without claiming a connection between the two banks.
+Generate a candidate artifact or view the bundled states in deterministic row order with:
 
 ```bash
 uv run generate-planar-pushing-resets
@@ -90,8 +121,12 @@ uv run view-planar-pushing-resets --num-envs 4 --dwell-steps 30
 uv run view-planar-pushing-resets --num-envs 2 --dwell-steps 2 --max-states 4
 ```
 
-Generation defaults to the bundled path, so use `--output PATH` when experimenting without replacing the validated
-artifact. The viewer defaults to all six phases with sequential sampling and never writes the selected dataset.
+Generation uses a deterministic 4×4 policy-image census, fixed per-bin budgets and immutable equal phase-0 selection
+quotas. Dynamic push success does not gate phase-0 eligibility. A separate physically successful trajectory bank
+retains force, monotonic-progress, and stable-goal validation for phases 1–5. Before atomic save, generation restores
+and rerenders every selected phase-0 row and audits the later groups and phase semantics. Generation defaults to the
+bundled path, so use `--output PATH` while validating a candidate artifact. The viewer defaults to all six phases with
+sequential sampling and never writes the selected dataset.
 
 ## Project structure
 

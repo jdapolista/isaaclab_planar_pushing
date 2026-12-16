@@ -21,7 +21,7 @@ def test_all_declared_assets_exist():
         "planar_pushing/so101_planar_pushing_reset_dataset.pt"
     )
     assert hashlib.sha256(PLANAR_PUSHING_RESET_DATASET.read_bytes()).hexdigest() == (
-        "4d57749a2bdccfee1214c1ad026661fd763d1f116279b7479aebb8647728c7fb"
+        "9e39594f3080e692bde647c2bbd0a19cc9c37b20aa52049b6eb7487f308b6775"
     )
 
 

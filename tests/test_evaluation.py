@@ -75,6 +75,16 @@ class _FakeWrapper:
         )
         self._so101_reset_row = torch.tensor([10, 11])
         self._so101_reset_phase = torch.tensor([0, 0])
+        self._so101_reset_source_id = torch.tensor([20, 21])
+        self._so101_reset_artifact_metadata = {
+            "schema_version": 2,
+            "source_schema_version": 2,
+            "known": True,
+            "layout": "phase0_bank_then_phase1_5_groups",
+            "start_semantics": "independent_measured_variable_home",
+            "phase0_connected_to_later": False,
+            "later_phases_connected": True,
+        }
         self._so101_reset_puck_pose = torch.tensor(
             [[0.11, 0.0, 0.045, 0.0, 0.0, 0.0, 1.0], [0.40, 0.0, 0.045, 0.0, 0.0, 0.0, 1.0]]
         )
@@ -125,6 +135,10 @@ class _FakeWrapper:
         return None, None, done, {}
 
 
+class _ExhaustiveWrapper(_FakeWrapper):
+    """Fresh wrapper class so exhaustive patching cannot alter the shared fake."""
+
+
 def _actions(value):
     return torch.tensor([[value, 0.0], [value, 0.0]])
 
@@ -140,6 +154,16 @@ def test_install_episode_counter_uses_the_acceptance_contract(monkeypatch):
     monkeypatch.setattr(evaluation, "_install_episode_counter", lambda target: target)
     assert evaluation.install_episode_counter() == evaluation.EVALUATION_EPISODES
     assert evaluation.DEFAULT_EVALUATION_EPISODES == 100
+
+
+def test_install_exhaustive_episode_counter_derives_phase0_count(monkeypatch):
+    monkeypatch.setattr(evaluation, "_phase0_contract", lambda _path: (list(range(128)), list(range(128))))
+    monkeypatch.setattr(
+        evaluation,
+        "_install_episode_counter",
+        lambda target, *, exhaustive=False: (target, exhaustive),
+    )
+    assert evaluation.install_exhaustive_episode_counter() == (128, True)
 
 
 def test_episode_counter_reports_first_episodes_from_pre_reset_trajectory(monkeypatch, capsys, tmp_path):
@@ -193,10 +217,21 @@ def test_episode_counter_reports_first_episodes_from_pre_reset_trajectory(monkey
         "max_speed_m_s": 0.05,
         "stable_steps": 10,
     }
-    assert saved["runtime"]["canonical_starts"] == {
+    assert saved["runtime"]["home_starts"] == {
         "required_phase": 0,
         "all_phase_zero": True,
+        "variable_puck_xy": True,
         "reset_rows_recorded": 2,
+        "source_ids_recorded": 2,
+        "artifact": {
+            "schema_version": 2,
+            "source_schema_version": 2,
+            "known": True,
+            "layout": "phase0_bank_then_phase1_5_groups",
+            "start_semantics": "independent_measured_variable_home",
+            "phase0_connected_to_later": False,
+            "later_phases_connected": True,
+        },
     }
     assert saved["runtime"]["primary_outcome_precedence"] == [
         "success",
@@ -215,6 +250,7 @@ def test_episode_counter_reports_first_episodes_from_pre_reset_trajectory(monkey
     assert first["env_id"] == 0
     assert first["reset_row"] == 10
     assert first["reset_phase"] == 0
+    assert first["reset_source_id"] == 20
     assert first["initial_puck_pose"] == pytest.approx([0.11, 0.0, 0.045, 0.0, 0.0, 0.0, 1.0])
     assert first["primary_outcome"] == "success"
     assert first["raw_flags"] == {
@@ -240,6 +276,94 @@ def test_episode_counter_reports_first_episodes_from_pre_reset_trajectory(monkey
     assert second["episode_duration_s"] == pytest.approx(1.2)
     assert second["time_to_success_s"] is None
     assert second["mean_action_rate_l2"] == pytest.approx(5 / 12)
+
+
+def test_exhaustive_episode_counter_records_exact_coverage(monkeypatch, tmp_path):
+    monkeypatch.setattr(rsl_rl, "RslRlVecEnvWrapper", _ExhaustiveWrapper)
+    _checkpoint_args(monkeypatch, tmp_path)
+    output = tmp_path / "exhaustive-evaluation.json"
+    monkeypatch.setenv("SO101_EVALUATION_OUTPUT", str(output))
+    monkeypatch.setattr(evaluation, "_phase0_contract", lambda _path: ([10, 11], [20, 21]))
+    _install_episode_counter(target=2, exhaustive=True)
+
+    wrapper = _ExhaustiveWrapper()
+    wrapper.cfg.events.reset_from_dataset = SimpleNamespace(
+        params={"dataset_path": "dataset.pt", "phase_weights": [1.0, 0.0], "sequential": True}
+    )
+    for _ in range(11):
+        wrapper.step(_actions(0.0))
+    with pytest.raises(SystemExit):
+        wrapper.step(_actions(0.0))
+
+    saved = json.loads(output.read_text())
+    assert saved["runtime"]["home_starts"]["exhaustive_coverage"] == {
+        "required": True,
+        "sequential": True,
+        "expected_phase0_rows": 2,
+        "observed_reset_rows": 2,
+        "unique_reset_rows": 2,
+        "expected_source_ids": 2,
+        "observed_source_ids": 2,
+        "unique_source_ids": 2,
+        "all_phase0_rows_exactly_once": True,
+        "all_source_ids_exactly_once": True,
+    }
+
+
+def test_exhaustive_home_start_validation_rejects_nonsequential_or_duplicate_assignments(monkeypatch):
+    wrapper = _FakeWrapper()
+    wrapper.cfg.events.reset_from_dataset = SimpleNamespace(
+        params={"dataset_path": "dataset.pt", "phase_weights": [1.0, 0.0], "sequential": False}
+    )
+    monkeypatch.setattr(evaluation, "_phase0_contract", lambda _path: ([10, 11], [20, 21]))
+
+    with pytest.raises(RuntimeError, match="sequential=true"):
+        evaluation._validate_exhaustive_home_starts(
+            wrapper,
+            2,
+            [10, 11],
+            [20, 21],
+            wrapper._so101_reset_artifact_metadata,
+        )
+
+    wrapper.cfg.events.reset_from_dataset.params["sequential"] = True
+    with pytest.raises(RuntimeError, match="every phase-0 reset row exactly once"):
+        evaluation._validate_exhaustive_home_starts(
+            wrapper,
+            2,
+            [10, 10],
+            [20, 20],
+            wrapper._so101_reset_artifact_metadata,
+        )
+
+
+def test_episode_counter_does_not_claim_variable_starts_or_source_ids_for_legacy(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(rsl_rl, "RslRlVecEnvWrapper", _FakeWrapper)
+    _checkpoint_args(monkeypatch, tmp_path)
+    output = tmp_path / "legacy-evaluation.json"
+    monkeypatch.setenv("SO101_EVALUATION_OUTPUT", str(output))
+    _install_episode_counter(target=2)
+    wrapper = _FakeWrapper()
+    wrapper._so101_reset_artifact_metadata = {
+        "schema_version": 2,
+        "source_schema_version": 1,
+        "known": False,
+        "layout": "legacy_unknown",
+        "start_semantics": "legacy_unknown",
+        "phase0_connected_to_later": None,
+        "later_phases_connected": None,
+    }
+    del wrapper._so101_reset_source_id
+    for _ in range(10):
+        wrapper.step(_actions(0.0))
+    wrapper.step(_actions(0.0))
+    with pytest.raises(SystemExit):
+        wrapper.step(_actions(0.0))
+    saved = json.loads(output.read_text())
+    assert saved["runtime"]["home_starts"]["variable_puck_xy"] is False
+    assert saved["runtime"]["home_starts"]["source_ids_recorded"] == 0
+    assert all(episode["reset_source_id"] is None for episode in saved["episodes"])
+    capsys.readouterr()
 
 
 def test_episode_counter_requires_an_explicit_checkpoint(monkeypatch):
@@ -269,13 +393,13 @@ def test_episode_counter_rejects_a_mismatched_batch(monkeypatch, tmp_path):
         _FakeWrapper().step(_actions(0.0))
 
 
-def test_episode_counter_rejects_noncanonical_starts(monkeypatch, tmp_path):
+def test_episode_counter_rejects_nonhome_starts(monkeypatch, tmp_path):
     monkeypatch.setattr(rsl_rl, "RslRlVecEnvWrapper", _FakeWrapper)
     _checkpoint_args(monkeypatch, tmp_path)
     _install_episode_counter(target=2)
     wrapper = _FakeWrapper()
     wrapper._so101_reset_phase[1] = 3
-    with pytest.raises(RuntimeError, match="canonical phase-0"):
+    with pytest.raises(RuntimeError, match="phase-0 variable home"):
         wrapper.step(_actions(0.0))
 
 

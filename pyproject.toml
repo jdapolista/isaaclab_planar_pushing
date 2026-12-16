@@ -33,7 +33,7 @@ view-planar-pushing-resets = "isaaclab_planar_pushing.tasks.planar_pushing.reset
 [project.optional-dependencies]
 leapp = ["leapp==0.7.2"]
 ovphysx = ["ovphysx"]
-ovrtx = ["ovrtx==0.5.0.377615", "ovstage==0.1.1.355824"]
+ovrtx = ["ovrtx==0.5.1.385782", "ovstage==0.2.1.385922"]
 video = ["isaaclab[video]"]
 viser = ["isaaclab[viser]"]
 wandb = ["isaaclab[wandb]", "wandb==0.26.1"]

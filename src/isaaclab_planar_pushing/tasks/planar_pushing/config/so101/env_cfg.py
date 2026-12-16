@@ -42,7 +42,7 @@ from isaaclab_assets.robots import so101
 
 from isaaclab_planar_pushing.assets import DESK_USD, PLANAR_PUSHING_RESET_DATASET
 from isaaclab_planar_pushing.tasks.planar_pushing import mdp
-from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, CANONICAL_START
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, HOME_START
 
 # Puck Constants:
 PUCK_RADIUS = 0.025
@@ -497,6 +497,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
                 diffuse_color=(0.05, 0.20, 0.90),
                 roughness=0.4,
             ),
+            semantic_tags=[("class", "puck")],
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=PUCK_INITIAL_POSITION),
     )
@@ -800,7 +801,7 @@ class PhysicsCfg(PresetCfg):
 
 @configclass
 class SO101PlanarPushingEnvCfg(ManagerBasedRLEnvCfg):
-    """State-teacher planar pushing with minimal hybrid shaping and canonical resets."""
+    """State-teacher planar pushing with minimal hybrid shaping and dataset resets."""
 
     scene: SO101SceneCfg = SO101SceneCfg(num_envs=4096, env_spacing=0.9, replicate_physics=True)
     actions: ActionsCfg = ActionsCfg()
@@ -820,8 +821,8 @@ class SO101PlanarPushingEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(0.64, 0.0, 0.36), lookat=(0.19, 0.02, 0.075))
 
     def play_mode(self):
-        """Use deterministic canonical starts for interactive play."""
+        """Use visibility-validated variable home starts for interactive play."""
         super().play_mode()
-        self.events.reset_from_dataset.params["phase_weights"] = CANONICAL_START
+        self.events.reset_from_dataset.params["phase_weights"] = HOME_START
         self.events.reset_from_dataset.params["sequential"] = False
         self.scene.num_envs = min(self.scene.num_envs, 16)

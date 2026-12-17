@@ -131,13 +131,38 @@ env -u PYTHONPATH uv run isaaclab train \
 ```
 
 This smoke run verifies strict teacher-checkpoint loading, finite distillation loss, and student checkpoint saving; two
-iterations do not establish useful policy quality. Runs are written under
-`logs/rsl_rl/so101_planar_pushing_camera_distillation/`. Full student training remains a future run. Select its
-environment count from measured VRAM usage rather than copying the tutorial's 1024 environments onto this 8 GB GPU.
+iterations do not establish useful policy quality. The completed run below subsequently validated 1024 environments on
+this 8 GB GPU; select the environment count for other hardware from measured VRAM usage.
 
-The validated scope is nominal camera distillation with moderate training corruption and clean play/evaluation.
-Sim-to-real randomization, camera PPO, full student training and evaluation, and hardware deployment have not yet been
-validated.
+The completed student run is
+`logs/rsl_rl/so101_planar_pushing_camera_distillation/2026-12-16_15-09-23_distillation`. Its accepted checkpoint is
+`model_1599.pt` (SHA-256 `8346765c63d4f26f4222a49c83ea511d730a1282323267a3564c26175a1d01de`). Under the
+clean, corruption-disabled exhaustive home-start protocol, it succeeded on all 128/128 fixed sources with 5.5776 s
+mean time to success, 9.9479 N mean and 21.2294 N maximum peak jaw contact force, and 0.08053 mean action-rate L2. The
+accepted state teacher `model_400.pt`, evaluated under the same protocol, achieved 128/128, 5.5323 s, 10.6968 N mean
+and 23.9272 N maximum peak force, and 0.09914 mean action-rate L2.
+
+All 17 student checkpoints were evaluated with identical source coverage. `model_100.pt` and `model_900.pt` each had
+one timeout, while the later checkpoints showed no sustained regression. The accepted `model_1599.pt` is a balanced
+selection: `model_1200.pt` was the fastest and `model_1400.pt` had the lowest maximum force, but `model_1599.pt`
+combined full success with low mean and maximum force without being claimed as a unique optimum. Full per-checkpoint
+JSON and log files plus CSV and JSON summaries are under the run's `exhaustive_evaluations/` directory.
+
+Play the accepted student in one environment with Newton physics and rendering:
+
+```bash
+env -u PYTHONPATH uv run isaaclab play \
+  --rl_library rsl_rl \
+  --task Isaac-Planar-Pushing-SO101-Camera-v0 \
+  --num_envs 1 --seed 42 \
+  --checkpoint logs/rsl_rl/so101_planar_pushing_camera_distillation/2026-12-16_15-09-23_distillation/model_1599.pt \
+  --device cuda:0 \
+  --visualizer newton \
+  presets=newton_mjwarp,newton_renderer
+```
+
+Validation remains limited to one training seed and the clean, corruption-disabled, fixed 128-source nominal protocol.
+There is no sim-to-real randomization, camera PPO, or hardware validation, and unsafe-contact rate is unavailable.
 
 The repository bundles the validated decoupled schema-v2 reset artifact at
 `src/isaaclab_planar_pushing/assets/data/planar_pushing/so101_planar_pushing_reset_dataset.pt`. Its provenance records

@@ -68,6 +68,24 @@ def grasp_center_w(env: ManagerBasedRLEnv) -> torch.Tensor:
     return 0.5 * (fixed + moving)
 
 
+def puck_goal_distance(env: ManagerBasedRLEnv, goal_position: tuple[float, float, float]) -> torch.Tensor:
+    """Planar puck-center distance to the fixed environment-local goal [m]."""
+    puck_position_w = env.scene["puck"].data.root_pos_w.torch
+    goal_position_w = env.scene.env_origins + puck_position_w.new_tensor(goal_position)
+    return torch.linalg.vector_norm(puck_position_w[:, :2] - goal_position_w[:, :2], dim=-1)
+
+
+def behind_puck_target_w(
+    env: ManagerBasedRLEnv, goal_position: tuple[float, float, float], offset: float = 0.05
+) -> torch.Tensor:
+    """World-frame XY target ``offset`` behind the puck along the goal-to-puck direction [m]."""
+    puck_xy_w = env.scene["puck"].data.root_pos_w.torch[:, :2]
+    goal_xy_w = env.scene.env_origins[:, :2] + puck_xy_w.new_tensor(goal_position[:2])
+    goal_direction = goal_xy_w - puck_xy_w
+    goal_direction = goal_direction / torch.linalg.vector_norm(goal_direction, dim=-1, keepdim=True).clamp_min(1.0e-6)
+    return puck_xy_w - offset * goal_direction
+
+
 def vial_grasp_point_w(env: ManagerBasedRLEnv) -> torch.Tensor:
     """The cap/shoulder point of the vial in the world frame [m]."""
     vial = env.scene["vial"]

@@ -1121,8 +1121,8 @@ requires-dist = [
     { name = "isaaclab", extras = ["wandb"], marker = "extra == 'wandb'", git = "https://github.com/isaac-sim/IsaacLab.git?subdirectory=tools%2Fwheel_builder&branch=release%2F3.0.0" },
     { name = "leapp", marker = "extra == 'leapp'", specifier = "==0.7.2" },
     { name = "ovphysx", marker = "extra == 'ovphysx'", index = "https://pypi.nvidia.com/" },
-    { name = "ovrtx", marker = "extra == 'ovrtx'", specifier = "==0.5.0.377615", index = "https://pypi.nvidia.com/" },
-    { name = "ovstage", marker = "extra == 'ovrtx'", specifier = "==0.1.1.355824" },
+    { name = "ovrtx", marker = "extra == 'ovrtx'", specifier = "==0.5.1.385782", index = "https://pypi.nvidia.com/" },
+    { name = "ovstage", marker = "extra == 'ovrtx'", specifier = "==0.2.1.385922" },
     { name = "torch", specifier = "==2.11.0", index = "https://download.pytorch.org/whl/cu130" },
     { name = "torchvision", specifier = "==0.26.0", index = "https://download.pytorch.org/whl/cu130" },
     { name = "wandb", marker = "extra == 'wandb'", specifier = "==0.26.1" },
@@ -1941,36 +1941,37 @@ wheels = [
 
 [[package]]
 name = "ovphysx"
-version = "0.5.11"
+version = "0.6.4.72118723"
 source = { registry = "https://pypi.nvidia.com/" }
 dependencies = [
     { name = "ovstage" },
     { name = "packaging" },
+    { name = "warp-lang" },
 ]
 wheels = [
-    { url = "https://pypi.nvidia.com/ovphysx/ovphysx-0.5.11-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:fff7e648fe14989e6ae51b7c6e6c516beab0b4f0749110c32c5a142b31525946" },
-    { url = "https://pypi.nvidia.com/ovphysx/ovphysx-0.5.11-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:4e6f904d9858674ecf4fccc2a462d048f9eeb7d20724a7eafd294bf5ccac9a2c" },
-    { url = "https://pypi.nvidia.com/ovphysx/ovphysx-0.5.11-py3-none-win_amd64.whl", hash = "sha256:409637574296f2f4c9a377444c2072c5539a8a5adf88b9536c02fdff6af387be" },
+    { url = "https://pypi.nvidia.com/ovphysx/ovphysx-0.6.4.72118723-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:073aaea335d66b833922c65bf88b777615148f635769c1115b4b393e155655d2" },
+    { url = "https://pypi.nvidia.com/ovphysx/ovphysx-0.6.4.72118723-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:8276824ef74bd79ae231804850a9dcaf218967c6dd92bc31f4d1bc1c1e0d4643" },
+    { url = "https://pypi.nvidia.com/ovphysx/ovphysx-0.6.4.72118723-py3-none-win_amd64.whl", hash = "sha256:62edd7752743b3475d04693318d67b6cef7f69496740ef1ae0f58335e1c07524" },
 ]
 
 [[package]]
 name = "ovrtx"
-version = "0.5.0.377615"
+version = "0.5.1.385782"
 source = { registry = "https://pypi.nvidia.com/" }
 wheels = [
-    { url = "https://pypi.nvidia.com/ovrtx/ovrtx-0.5.0.377615-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:77371fc8cfa6aceb660abe0a11978a4c7b608da7214ca22a5df1a3dd64111258" },
-    { url = "https://pypi.nvidia.com/ovrtx/ovrtx-0.5.0.377615-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:e57c266a3a0b7b8a7e17dbecf75f559caf5f1dac2c9f58c1424b0e7ac10a16a2" },
-    { url = "https://pypi.nvidia.com/ovrtx/ovrtx-0.5.0.377615-py3-none-win_amd64.whl", hash = "sha256:36a79af1f9613e0a66fe10d59e0ab5b2e0c8552bdbf0f930a9ec5282875fdc4b" },
+    { url = "https://pypi.nvidia.com/ovrtx/ovrtx-0.5.1.385782-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:6148b082942ad0f967e661482bdab970fe8f3533dc6283b6eae56ea035ad2546" },
+    { url = "https://pypi.nvidia.com/ovrtx/ovrtx-0.5.1.385782-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:232d46d872401d2870d1a6118ee256ba63db966bd9c1877ebe3e11a9cdd96091" },
+    { url = "https://pypi.nvidia.com/ovrtx/ovrtx-0.5.1.385782-py3-none-win_amd64.whl", hash = "sha256:314d35886253bc8a946d25b059c1fbe8516d3ede7c4bcfa9ccd503f5a6f204c5" },
 ]
 
 [[package]]
 name = "ovstage"
-version = "0.1.1.355824"
+version = "0.2.1.385922"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/fd/a1650d436b3c304720236178848d4e7ad523a2b9f2b76918d7b902934cac/ovstage-0.1.1.355824-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:046aa360959bf5344d912470aaa11d3ec1fc750e28816e5239ce0438864c9863", size = 59799282, upload-time = "2026-08-05T20:07:10.538Z" },
-    { url = "https://files.pythonhosted.org/packages/8d/2e/e5d03719d9ab8e412187be84efe11bc6b912eca02bd8dfb09a1bf522bbe4/ovstage-0.1.1.355824-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:b4affd9e5b23620ec71901a164df4ae373d25de2c76b9fae4d193d97aa2df0ec", size = 64302147, upload-time = "2026-08-05T20:06:18.013Z" },
-    { url = "https://files.pythonhosted.org/packages/fb/d0/ff9124f524ffadc87f8893e99de1679e7c517ca6ceb60e0b870a284b71a3/ovstage-0.1.1.355824-py3-none-win_amd64.whl", hash = "sha256:fc8ae7fe950aa2ff8fd24643047f7156ffa1b9b384ce3f024ee2193929e21a3b", size = 35031430, upload-time = "2026-08-05T20:05:29.88Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/3a/10ca15d015edf276ce641000a597c91409aa12a5c551b968911b5a9c3037/ovstage-0.2.1.385922-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:ddf7f5723926e12a1d332315e4be4c224366396e4d321c8d314f4296e96a00d5", size = 70139856, upload-time = "2026-10-05T20:01:53.562Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/78/8bf3f2f6adf5957352f614591068fbc8ee86b7978efa6250cec40fe61791/ovstage-0.2.1.385922-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:19b5549260f6088678ec5ff914517fd18a5629319bbb531401fff8ebf3fe5c5d", size = 72591365, upload-time = "2026-10-05T20:02:11.223Z" },
+    { url = "https://files.pythonhosted.org/packages/32/28/7ee76958d7360f2bb95fdabb7c9c3cc38f7e0039d574ebb595272ff85e32/ovstage-0.2.1.385922-py3-none-win_amd64.whl", hash = "sha256:35f7ffb5ba1e97388d63882839577af5097e5f8d5331f7d5d225f65f1752df27", size = 46480476, upload-time = "2026-10-05T20:01:35.342Z" },
 ]
 
 [[package]]

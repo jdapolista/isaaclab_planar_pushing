@@ -13,36 +13,65 @@ from pxr import Usd, UsdGeom, UsdPhysics
 from isaaclab_tasks.utils.hydra import resolve_presets
 
 import isaaclab_planar_pushing.tasks  # noqa: F401  (registers the tasks)
-from isaaclab_planar_pushing.assets import VIAL_USD
-from isaaclab_planar_pushing.tasks.place_vial.config.so101.agents.rsl_rl_ppo_cfg import SO101StatePPORunnerCfg
-from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import (
+from isaaclab_planar_pushing.assets import PLANAR_PUSHING_RESET_DATASET
+from isaaclab_planar_pushing.tasks.planar_pushing import mdp
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo_cfg import (
+    SO101PlanarPushingPPORunnerCfg,
+)
+from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
     BASE_HEIGHT_CORRECTION,
+    GRASP_GRIPPER_POSITION,
+    PLANAR_PUSHING_INITIAL_JOINT_POSITION,
     PREGRASP_GRIPPER_POSITION,
+    WORKSHOP_INITIAL_JOINT_POSITION,
     EventsCfg,
     Sim2RealEventsCfg,
-    SO101VialEnvCfg,
+    SO101PlanarPushingEnvCfg,
     _remove_non_gripper_colliders,
 )
-from isaaclab_planar_pushing.tasks.place_vial.reset.curriculum import ALL_PHASES, CANONICAL_START
-from isaaclab_planar_pushing.utils import evaluation
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, HOME_START
 
-TASK_ID = "Isaac-Place-Vial-SO101-Baseline-v0"
+STATE_TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
+CAMERA_TASK_ID = "Isaac-Planar-Pushing-SO101-Camera-v0"
 
 
 def _state(*presets):
-    return resolve_presets(SO101VialEnvCfg(), ["newton_mjwarp", *presets])
+    return resolve_presets(SO101PlanarPushingEnvCfg(), ["newton_mjwarp", *presets])
 
 
-def test_only_baseline_task_is_registered_with_state_rsl_rl_entry_point():
+def test_state_and_camera_tasks_have_distinct_rsl_rl_entry_points():
     ids = sorted(
         spec.id
         for spec in gym.registry.values()
         if str(spec.kwargs.get("env_cfg_entry_point", "")).startswith("isaaclab_planar_pushing.tasks")
     )
-    assert ids == [TASK_ID]
-    state = gym.spec(TASK_ID).kwargs
-    assert state["env_cfg_entry_point"].endswith("env_cfg:SO101VialEnvCfg")
-    assert state["rsl_rl_cfg_entry_point"].endswith("rsl_rl_ppo_cfg:SO101StatePPORunnerCfg")
+    assert ids == [CAMERA_TASK_ID, STATE_TASK_ID]
+
+    state = gym.spec(STATE_TASK_ID)
+    assert state.entry_point == "isaaclab.envs:ManagerBasedRLEnv"
+    assert state.kwargs == {
+        "env_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg:SO101PlanarPushingEnvCfg"
+        ),
+        "rsl_rl_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo_cfg:"
+            "SO101PlanarPushingPPORunnerCfg"
+        ),
+        "default_agent": "rsl_rl",
+    }
+
+    camera = gym.spec(CAMERA_TASK_ID)
+    assert camera.entry_point == "isaaclab.envs:ManagerBasedRLEnv"
+    assert camera.kwargs == {
+        "env_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.camera_env_cfg:SO101PlanarPushingCameraEnvCfg"
+        ),
+        "rsl_rl_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_distillation_cfg:"
+            "SO101CameraDistillationRunnerCfg"
+        ),
+        "default_agent": "rsl_rl",
+    }
 
 
 def test_nominal_state_task():
@@ -52,70 +81,61 @@ def test_nominal_state_task():
     assert cfg.sim.dt == pytest.approx(1.0 / 120.0)
     assert cfg.episode_length_s == 20.0
     assert type(cfg.events) is EventsCfg
-    assert cfg.events.vial_material.mode == "startup"
-    assert cfg.events.reset_from_dataset.params["phase_weights"] == ALL_PHASES
+    assert list(vars(cfg.events)) == ["reset_from_dataset"]
+    assert cfg.events.reset_from_dataset.func is mdp.ResetFromDataset
+    assert cfg.events.reset_from_dataset.params == {
+        "dataset_path": str(PLANAR_PUSHING_RESET_DATASET),
+        "phase_weights": ALL_PHASES,
+        "sequential": False,
+    }
     assert cfg.actions.arm_action.scale == pytest.approx(0.033)
-    assert cfg.actions.gripper_action.scale == pytest.approx(0.02)
+    assert not hasattr(cfg.actions, "gripper_action")
     assert cfg.scene.robot.init_state.pos == (-0.05, 0.0, 0.0)
-    assert cfg.scene.robot.init_state.joint_pos["gripper"] == pytest.approx(PREGRASP_GRIPPER_POSITION)
+    assert cfg.scene.robot.init_state.joint_pos["gripper"] == pytest.approx(GRASP_GRIPPER_POSITION)
+    assert WORKSHOP_INITIAL_JOINT_POSITION[-1] == pytest.approx(PREGRASP_GRIPPER_POSITION)
+    assert PLANAR_PUSHING_INITIAL_JOINT_POSITION[:-1] == WORKSHOP_INITIAL_JOINT_POSITION[:-1]
+    assert PLANAR_PUSHING_INITIAL_JOINT_POSITION[-1] == pytest.approx(GRASP_GRIPPER_POSITION)
     assert cfg.scene.robot.spawn.shoulder_response is None
     assert cfg.scene.robot.spawn.hide_camera_housing is False
-    assert cfg.scene.vial.spawn.usd_path == str(VIAL_USD)
-    assert cfg.scene.vial.spawn.randomize_diameters is False
+    assert not hasattr(cfg.scene, "vial")
+    assert not hasattr(cfg.scene, "rack")
     for name in ("support", "fixed_jaw_support", "moving_jaw_support"):
         assert getattr(cfg.scene, name) is None
-    assert cfg.rewards.jaw_support_force is None
-    assert cfg.rewards.approach_progress.params["height_offset"] == 0.0
-    assert cfg.rewards.joint_limits.weight < 0
+    assert cfg.rewards.behind_puck_progress.weight == pytest.approx(1.0)
 
 
 def test_sim2real_state_task():
     cfg = _state("sim2real")
     assert cfg.episode_length_s == 30.0
     assert type(cfg.events) is Sim2RealEventsCfg
-    assert cfg.events.vial_material.mode == "reset"
-    assert cfg.events.vial_mass.mode == "reset"
-    # The dataset's held rows were generated with the base 5 mm lower, so sim2real trains from home only.
-    assert cfg.events.reset_from_dataset.params["phase_weights"] == CANONICAL_START
+    assert list(vars(cfg.events))[0] == "reset_from_dataset"
+    assert cfg.events.reset_from_dataset.mode == "reset"
+    assert cfg.events.reset_from_dataset.params["phase_weights"] == ALL_PHASES
     assert cfg.actions.arm_action.scale["shoulder_lift"] == pytest.approx(0.12)
     assert cfg.actions.arm_action.scale["elbow_flex"] == pytest.approx(0.07)
     assert cfg.scene.robot.init_state.pos == (-0.05, 0.0, BASE_HEIGHT_CORRECTION)
     assert cfg.scene.robot.spawn.shoulder_response == (0.22, 0.1, 0.4)
-    assert cfg.scene.vial.spawn.randomize_diameters is True
     assert cfg.scene.support is not None
     assert cfg.scene.fixed_jaw_support.filter_prim_paths_expr == ["{ENV_REGEX_NS}/Desk", "{ENV_REGEX_NS}/Support"]
-    assert cfg.rewards.jaw_support_force is not None
-    assert cfg.rewards.approach_progress.params["height_offset"] == 0.008
+    assert cfg.events.jaw_material.mode == "reset"
+    assert cfg.events.support_material.mode == "reset"
+    assert cfg.rewards.behind_puck_progress.weight == pytest.approx(1.0)
 
 
 def test_state_runner_observation_groups_exist():
     state = _state()
-    for groups in SO101StatePPORunnerCfg().obs_groups.values():
+    for groups in SO101PlanarPushingPPORunnerCfg().obs_groups.values():
         assert all(hasattr(state.observations, group) for group in groups)
 
 
 @pytest.mark.parametrize("presets", [(), ("sim2real",)])
-def test_play_uses_home_starts_and_pins_vial_only_without_sim2real(monkeypatch, presets):
-    monkeypatch.setattr(evaluation, "EXACT_EVALUATION_ACTIVE", True)
+def test_play_uses_variable_home_starts_and_caps_parallel_environments(presets):
     cfg = _state(*presets)
     cfg.scene.num_envs = 1024
-    material = cfg.events.vial_material.params["static_friction_range"]
     cfg.play_mode()
-    assert cfg.scene.num_envs == 1024
-    assert cfg.events.reset_from_dataset.params["sequential"] is True
-    assert cfg.events.reset_from_dataset.params["phase_weights"] == CANONICAL_START
-    expected = material if presets else (0.7, 0.7)
-    assert cfg.events.vial_material.params["static_friction_range"] == expected
-
-
-def test_reset_generator_uses_the_nominal_state_scene():
-    from isaaclab_planar_pushing.tasks.place_vial.reset.generator import _generator_env_cfg
-
-    cfg = _generator_env_cfg(8, "cpu", "newton_mjwarp")
-    assert cfg.scene.num_envs == 8
-    assert cfg.events.reset_from_dataset is None
-    assert cfg.events.vial_mass.params["mass_distribution_params"] == (0.02, 0.02)
-    assert cfg.rewards is None and cfg.terminations is None
+    assert cfg.scene.num_envs == 16
+    assert cfg.events.reset_from_dataset.params["phase_weights"] == HOME_START
+    assert cfg.events.reset_from_dataset.params["sequential"] is False
 
 
 def test_only_jaw_and_camera_mount_colliders_remain():
@@ -139,7 +159,7 @@ def test_only_jaw_and_camera_mount_colliders_remain():
 
 
 def test_rolling_resistance_only_enables_support_contacts():
-    from isaaclab_planar_pushing.tasks.place_vial.config.so101.env_cfg import configure_support_rolling_contacts
+    from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import configure_support_rolling_contacts
 
     builder = SimpleNamespace(
         shape_label=[

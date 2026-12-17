@@ -31,6 +31,7 @@ from .task import (
     gripper_openness,
     jaw_contacts,
     nearest_hole_distance,
+    puck_goal_distance,
     vial_height,
     vial_in_rack,
     vial_upright,
@@ -38,6 +39,31 @@ from .task import (
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
+
+
+class puck_goal_success(ManagerTermBase):
+    """Terminate after the puck remains fully inside the goal and nearly still for consecutive steps."""
+
+    def __init__(self, cfg: TerminationTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self.stable_count = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        self.stable_count[slice(None) if env_ids is None else env_ids] = 0
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        goal_position: tuple[float, float, float],
+        tolerance: float = 0.015,
+        max_speed: float = 0.05,
+        stable_steps: int = 10,
+    ) -> torch.Tensor:
+        distance = puck_goal_distance(env, goal_position)
+        puck_speed = torch.linalg.vector_norm(env.scene["puck"].data.root_lin_vel_w.torch, dim=-1)
+        stable = (distance <= tolerance) & (puck_speed < max_speed)
+        self.stable_count = torch.where(stable, self.stable_count + 1, 0)
+        return self.stable_count >= stable_steps
 
 
 class placement_success(ManagerTermBase):

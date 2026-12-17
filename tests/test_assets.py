@@ -2,10 +2,13 @@
 # Modified in 2026 by JD Apolista for the isaaclab_planar_pushing project.
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 import re
+from pathlib import Path
 
 from isaaclab_planar_pushing.assets import (
     ASSET_ROOT,
+    PLANAR_PUSHING_RESET_DATASET,
     RACK_USD,
     VIAL_USD,
     validate_assets,
@@ -14,6 +17,12 @@ from isaaclab_planar_pushing.assets import (
 
 def test_all_declared_assets_exist():
     assert validate_assets() == []
+    assert PLANAR_PUSHING_RESET_DATASET.relative_to(ASSET_ROOT) == Path(
+        "planar_pushing/so101_planar_pushing_reset_dataset.pt"
+    )
+    assert hashlib.sha256(PLANAR_PUSHING_RESET_DATASET.read_bytes()).hexdigest() == (
+        "9e39594f3080e692bde647c2bbd0a19cc9c37b20aa52049b6eb7487f308b6775"
+    )
 
 
 def test_vial_preserves_visual_mesh_and_measured_collision_dimensions():
@@ -76,7 +85,7 @@ def test_success_hole_centers_match_the_physical_rack_openings():
     import torch
     from pxr import Usd, UsdGeom
 
-    from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import RACK_HOLE_CENTERS
+    from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import RACK_HOLE_CENTERS
 
     stage = Usd.Stage.Open(str(RACK_USD))
     bounds = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["guide"], False, True)

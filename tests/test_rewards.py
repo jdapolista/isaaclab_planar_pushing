@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from isaaclab_planar_pushing.tasks.place_vial.mdp import rewards
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp import rewards
 
 
 def test_milestones_pay_once_and_do_not_pay_seeded_reset_state(monkeypatch):

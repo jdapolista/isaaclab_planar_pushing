@@ -16,9 +16,11 @@ ASSET_ROOT = ISAACLAB_PLANAR_PUSHING_ASSETS_DIR
 VIAL_USD = ISAACLAB_PLANAR_PUSHING_ASSETS_DIR / "workshop" / "vial.usda"
 RACK_USD = ISAACLAB_PLANAR_PUSHING_ASSETS_DIR / "workshop" / "rack.usda"
 DESK_USD = ISAACLAB_PLANAR_PUSHING_ASSETS_DIR / "workshop" / "desk.usda"
-RESET_DATASET = ISAACLAB_PLANAR_PUSHING_ASSETS_DIR / "reset_poses.pt"
+PLANAR_PUSHING_RESET_DATASET = (
+    ISAACLAB_PLANAR_PUSHING_ASSETS_DIR / "planar_pushing" / "so101_planar_pushing_reset_dataset.pt"
+)
 
 
 def validate_assets() -> list[str]:
-    """Return missing local asset dependencies without requiring a USD runtime."""
-    return [str(path) for path in (VIAL_USD, RACK_USD, DESK_USD, RESET_DATASET) if not path.is_file()]
+    """Return missing planar-pushing runtime assets without requiring a USD runtime."""
+    return [str(path) for path in (DESK_USD, PLANAR_PUSHING_RESET_DATASET) if not path.is_file()]

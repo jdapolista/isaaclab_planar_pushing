@@ -11,8 +11,8 @@ import torch
 
 from isaaclab.managers import TerminationTermCfg
 
-from isaaclab_planar_pushing.tasks.place_vial.mdp import observations, rewards, terminations
-from isaaclab_planar_pushing.tasks.place_vial.mdp.geometry import RACK_HOLE_CENTERS
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp import observations, rewards, terminations
+from isaaclab_planar_pushing.tasks.planar_pushing.mdp.geometry import RACK_HOLE_CENTERS
 
 
 def _proxy(tensor):

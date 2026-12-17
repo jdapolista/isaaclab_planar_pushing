@@ -2,7 +2,7 @@
 # Modified in 2026 by JD Apolista for the isaaclab_planar_pushing project.
 # SPDX-License-Identifier: Apache-2.0
 
-"""SO-101 vial-placement state baseline with an optional ``sim2real`` preset.
+"""SO-101 planar-pushing task with phase-balanced dataset resets.
 
 Selecting ``presets=sim2real`` enables the physical randomization used for robot transfer.
 """
@@ -34,16 +34,32 @@ from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionP
 from isaaclab_newton.physics.newton_manager_cfg import NewtonBuilderCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
 from isaaclab_tasks.utils import PresetCfg, preset
 
 from isaaclab_assets.robots import so101
 
-from isaaclab_planar_pushing.assets import DESK_USD, RACK_USD, RESET_DATASET, VIAL_USD
-from isaaclab_planar_pushing.tasks.place_vial import mdp
-from isaaclab_planar_pushing.tasks.place_vial.reset.curriculum import ALL_PHASES, CANONICAL_START
+from isaaclab_planar_pushing.assets import DESK_USD, PLANAR_PUSHING_RESET_DATASET
+from isaaclab_planar_pushing.tasks.planar_pushing import mdp
+from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, HOME_START
+
+# Puck Constants:
+PUCK_RADIUS = 0.025
+PUCK_HEIGHT = 0.020
+PUCK_MASS = 0.050
+PUCK_INITIAL_POSITION = (0.20, 0.14, 0.045)
+
+GOAL_RADIUS = 0.040
+GOAL_HEIGHT = 0.001
+GOAL_POSITION = (0.10, 0.00, 0.0355)
+PUCK_SUCCESS_TOLERANCE = GOAL_RADIUS - PUCK_RADIUS
+# Desk footprint after its +90 degree rotation, inset by the puck radius so the complete puck remains supported.
+PUCK_IN_BOUNDS_RANGE = {
+    "x": (-0.2122, 0.6522),
+    "y": (-0.47792, 0.47792),
+    "z": (0.025, 0.20),
+}
 
 JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 ARM_JOINTS = JOINTS[:-1]
@@ -55,6 +71,7 @@ PREGRASP_GRIPPER_POSITION = math.radians(14.64)
 GRASP_GRIPPER_POSITION = math.radians(-8.9)
 RELEASE_GRIPPER_POSITION = math.radians(36.97)
 
+# Preserve the pregrasp home used by the dormant vial reset data and generator.
 WORKSHOP_INITIAL_JOINT_POSITION = (
     -0.1221070742,
     -0.9066845838,
@@ -63,6 +80,9 @@ WORKSHOP_INITIAL_JOINT_POSITION = (
     -0.8044013083,
     PREGRASP_GRIPPER_POSITION,
 )
+
+# The planar task holds the gripper closed while the policy controls only the five arm joints.
+PLANAR_PUSHING_INITIAL_JOINT_POSITION = (*WORKSHOP_INITIAL_JOINT_POSITION[:-1], GRASP_GRIPPER_POSITION)
 
 # The sim2real preset seats the robot base on the 35 mm tabletop, as on the real robot.
 BASE_SEATING_Z = 0.030081447775408447
@@ -450,7 +470,7 @@ def _jaw_support_sensor(link: str) -> ContactSensorCfg:
 
 @configclass
 class SO101SceneCfg(InteractiveSceneCfg):
-    """One SO-101, one vial, one rack, and a desk; sim2real adds the gray mat and jaw/support contact sensing."""
+    """Puck-only scene with a fixed visual goal."""
 
     robot = SO101_CFG.replace(
         prim_path="{ENV_REGEX_NS}/Robot",
@@ -458,33 +478,41 @@ class SO101SceneCfg(InteractiveSceneCfg):
             pos=preset(default=(-0.05, 0.0, 0.0), sim2real=(-0.05, 0.0, BASE_HEIGHT_CORRECTION)),
             # +90 degrees about world Z (XYZW).
             rot=(0.0, 0.0, 0.7071068, 0.7071068),
-            joint_pos=dict(zip(JOINTS, WORKSHOP_INITIAL_JOINT_POSITION, strict=True)),
+            joint_pos=dict(zip(JOINTS, PLANAR_PUSHING_INITIAL_JOINT_POSITION, strict=True)),
         ),
         soft_joint_pos_limit_factor=0.98,
     )
 
-    vial = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Vial",
-        spawn=VialSpawnCfg(
-            usd_path=str(VIAL_USD),
-            rigid_props=preset(
-                default=None,
-                physx=PhysxRigidBodyCfg(solver_position_iteration_count=PHYSX_SOLVER_POSITION_ITERATIONS),
-            ),
+    puck = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Puck",
+        spawn=sim_utils.CylinderCfg(
+            radius=PUCK_RADIUS,
+            height=PUCK_HEIGHT,
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            mass_props=sim_utils.MassCfg(mass=PUCK_MASS),
+            physics_material=WORKSHOP_CONTACT_MATERIAL,
             activate_contact_sensors=True,
-            randomize_diameters=preset(default=False, sim2real=True),
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color=(0.05, 0.20, 0.90),
+                roughness=0.4,
+            ),
+            semantic_tags=[("class", "puck")],
         ),
-        init_state=RigidObjectCfg.InitialStateCfg(
-            pos=TABLETOP_VIAL_POSITION,
-            # Horizontal vial: +90 degrees about world Y (XYZW).
-            rot=(0.0, 0.7071068, 0.0, 0.7071068),
-        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=PUCK_INITIAL_POSITION),
     )
-
-    rack = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Rack",
-        spawn=sim_utils.UsdFileCfg(usd_path=str(RACK_USD), func=_spawn_usd_with_contact_material),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.18, 0.08, 0.04)),
+    # Visual-only target: no rigid body, mass, or collision properties.
+    goal_marker = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/GoalMarker",
+        spawn=sim_utils.CylinderCfg(
+            radius=GOAL_RADIUS,
+            height=GOAL_HEIGHT,
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color=(0.10, 0.80, 0.10),
+                opacity=0.7,
+            ),
+        ),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=GOAL_POSITION),
     )
 
     desk = AssetBaseCfg(
@@ -509,18 +537,16 @@ class SO101SceneCfg(InteractiveSceneCfg):
         ),
     )
 
-    # Unfiltered: OV PhysX cannot build a filtered contact view for the gripper link in a cloned scene.
-    fixed_jaw_contact = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/gripper", history_length=4)
-    moving_jaw_contact = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/moving_jaw_so101_v1",
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/Vial"],
-        history_length=4,
+    # Puck-rooted one-to-many filtering isolates forces from the two jaws and excludes desk support.
+    puck_jaw_contact = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Puck",
+        filter_prim_paths_expr=[
+            "{ENV_REGEX_NS}/Robot/gripper",
+            "{ENV_REGEX_NS}/Robot/moving_jaw_so101_v1",
+        ],
+        history_length=0,
     )
-    vial_rack_contact = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Vial",
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/Rack"],
-        history_length=4,
-    )
+    # Sim2real support contacts remain separate from the puck-jaw force observation.
     fixed_jaw_support = preset(default=None, sim2real=_jaw_support_sensor("gripper"))
     moving_jaw_support = preset(default=None, sim2real=_jaw_support_sensor("moving_jaw_so101_v1"))
 
@@ -537,7 +563,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
 
 @configclass
 class ActionsCfg:
-    """Joint targets relative to the measured position, matching the real SO-101 position interface."""
+    """Five arm-joint targets; the gripper remains at its closed reset target."""
 
     arm_action = RelativeJointPositionActionCfg(
         asset_name="robot",
@@ -554,13 +580,6 @@ class ActionsCfg:
                 "wrist_roll": 0.033,
             },
         ),
-        use_zero_offset=True,
-    )
-    gripper_action = RelativeJointPositionActionCfg(
-        asset_name="robot",
-        joint_names=["gripper"],
-        # Avoid opening a grasp rapidly from a small policy bias.
-        scale=0.02,
         use_zero_offset=True,
     )
 
@@ -580,14 +599,42 @@ class PolicyStateGroupCfg(ObsGroup):
             "base_asset_cfg": SceneEntityCfg("robot"),
         },
     )
-    vial = ObsTerm(
-        func=mdp.body_state_b,
-        params={"body_asset_cfg": SceneEntityCfg("vial"), "base_asset_cfg": SceneEntityCfg("robot")},
+    puck_position = ObsTerm(
+        func=mdp.puck_position_b,
+        params={
+            "puck_cfg": SceneEntityCfg("puck"),
+            "base_cfg": SceneEntityCfg("robot"),
+        },
     )
-    vial_in_rack = ObsTerm(func=mdp.vial_in_rack_frame)
-    placement = ObsTerm(func=mdp.placement_features)
-    # Latched milestones make the once-per-episode milestone rewards Markov.
-    progress = ObsTerm(func=mdp.progress_flags)
+    puck_linear_velocity = ObsTerm(
+        func=mdp.puck_linear_velocity_b,
+        params={
+            "puck_cfg": SceneEntityCfg("puck"),
+            "base_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    puck_goal_displacement = ObsTerm(
+        func=mdp.puck_goal_displacement_b,
+        params={
+            "puck_cfg": SceneEntityCfg("puck"),
+            "base_cfg": SceneEntityCfg("robot"),
+            "goal_position": GOAL_POSITION,
+        },
+    )
+    puck_jaw_contact_force = ObsTerm(
+        func=mdp.puck_jaw_contact_force_b,
+        params={
+            "sensor_cfg": SceneEntityCfg("puck_jaw_contact"),
+            "base_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    puck_jaw_contact_flag = ObsTerm(
+        func=mdp.puck_jaw_contact_flag,
+        params={
+            "sensor_cfg": SceneEntityCfg("puck_jaw_contact"),
+            "threshold": 0.05,
+        },
+    )
 
     def __post_init__(self):
         self.enable_corruption = False
@@ -596,9 +643,7 @@ class PolicyStateGroupCfg(ObsGroup):
 
 @configclass
 class CriticStateGroupCfg(PolicyStateGroupCfg):
-    """Privileged training critic inputs."""
-
-    contact = ObsTerm(func=mdp.jaw_contact_flags)
+    """Robot-only training critic inputs."""
 
 
 @configclass
@@ -609,33 +654,16 @@ class ObservationsCfg:
 
 @configclass
 class EventsCfg:
-    """Task-horizon resets from the physics-validated dataset plus modest vial variation."""
+    """Physics-validated, phase-balanced robot and puck resets."""
 
-    vial_material = EventTerm(
-        func=mdp.randomize_rigid_body_material,
-        mode="startup",
-        params={
-            "asset_cfg": SceneEntityCfg("vial"),
-            "static_friction_range": preset(default=VIAL_FRICTION_RANGE, physx=PHYSX_VIAL_FRICTION_RANGE),
-            "dynamic_friction_range": preset(default=VIAL_FRICTION_RANGE, physx=PHYSX_VIAL_FRICTION_RANGE),
-            "restitution_range": (0.0, 0.02),
-            "num_buckets": 32,
-        },
-    )
-    vial_mass = EventTerm(
-        func=mdp.randomize_rigid_body_mass,
-        mode="startup",
-        params={
-            "asset_cfg": SceneEntityCfg("vial"),
-            # Newton cannot reliably infer mass from the detailed mesh.
-            "mass_distribution_params": (0.015, 0.025),
-            "operation": "abs",
-        },
-    )
     reset_from_dataset = EventTerm(
         func=mdp.ResetFromDataset,
         mode="reset",
-        params={"dataset_path": str(RESET_DATASET), "sequential": False, "phase_weights": ALL_PHASES},
+        params={
+            "dataset_path": str(PLANAR_PUSHING_RESET_DATASET),
+            "phase_weights": ALL_PHASES,
+            "sequential": False,
+        },
     )
 
 
@@ -658,9 +686,7 @@ def _material_event(asset_cfg: SceneEntityCfg, friction_range: tuple[float, floa
 class Sim2RealEventsCfg(EventsCfg):
     """Per-episode contact, motor, calibration and placement variation for robot transfer."""
 
-    vial_material = _material_event(SceneEntityCfg("vial"), (0.2, 1.3))
     jaw_material = _material_event(SceneEntityCfg("robot", body_names=["gripper", "moving_jaw_so101_v1"]), (0.2, 1.3))
-    rack_material = _material_event(SceneEntityCfg("rack"), (0.2, 1.0))
     support_material = _material_event(SceneEntityCfg("support"), (0.3, 1.3))
     gripper_gains = EventTerm(
         func=mdp.randomize_actuator_gains,
@@ -702,54 +728,45 @@ class Sim2RealEventsCfg(EventsCfg):
     )
     encoder_bias = EventTerm(func=mdp.randomize_encoder_bias, mode="reset", params={"bound": 0.01})
 
-    def __post_init__(self):
-        self.vial_mass.mode = "reset"
-        self.vial_mass.params["mass_distribution_params"] = (0.012, 0.030)
-        self.reset_from_dataset.params.update(
-            phase_weights=CANONICAL_START,
-            home_position_noise=0.02,
-            home_rack_clearance=0.001,
-            home_rack_position_noise=0.005,
-            home_rack_yaw_noise=math.radians(5),
-            home_heading_noise=math.radians(15),
-            support_height_range=(0.0, 0.004),
-        )
-
 
 @configclass
 class RewardsCfg:
-    """Sparse physical milestones, a success bonus, two dense shaping terms, and light regularization."""
+    """Minimal hybrid: behind-puck progress, positive goal shaping, terminal outcomes, and light regularization."""
 
-    # Sim2real aims the pad centre slightly above the cap, favouring a shallower pinch clear of the mat.
-    approach_progress = RewTerm(
-        func=mdp.approach_progress, weight=1.0, params={"height_offset": preset(default=0.0, sim2real=0.008)}
+    behind_puck_progress = RewTerm(
+        func=mdp.behind_puck_progress,
+        weight=1.0,
+        params={
+            "goal_position": GOAL_POSITION,
+            "behind_offset": 0.05,
+            "scale": 0.01,
+        },
     )
-    held_goal = RewTerm(func=mdp.held_goal, weight=0.1)
-    milestones = RewTerm(func=mdp.milestones, weight=10.0)
-    success = RewTerm(func=mdp.success, weight=200.0)
-    vial_lost = RewTerm(
-        func=mdp.is_terminated_term, weight=-50.0, params={"term_keys": ["vial_out_of_bounds", "vial_dropped"]}
+    puck_goal_proximity = RewTerm(
+        func=mdp.puck_goal_proximity,
+        weight=0.1,
+        params={"goal_position": GOAL_POSITION, "std": 0.10},
     )
+    success = RewTerm(func=mdp.termination_term, weight=200.0, params={"term_name": "success"})
+    puck_lost = RewTerm(func=mdp.termination_term, weight=-50.0, params={"term_name": "puck_out_of_bounds"})
     action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.002)
-    joint_velocity = RewTerm(func=mdp.joint_vel_l2, weight=-0.0002)
     joint_limits = RewTerm(func=mdp.joint_pos_limits, weight=-1.0)
-    jaw_support_force = preset(
-        default=None,
-        sim2real=RewTerm(func=mdp.jaw_support_force, weight=-8.0, params={"free_force": 0.25, "force_span": 2.0}),
-    )
 
 
 @configclass
 class TerminationsCfg:
-    success = DoneTerm(func=mdp.placement_success)
-    vial_dropped = DoneTerm(func=mdp.vial_dropped)
-    # The robot base frame is yawed +90 degrees, so these bounds are 0.5 m to its sides and 0.62 m ahead/behind.
-    vial_out_of_bounds = DoneTerm(
-        func=mdp.out_of_bound,
+    success = DoneTerm(
+        func=mdp.puck_goal_success,
         params={
-            "asset_cfg": SceneEntityCfg("vial"),
-            "in_bound_range": {"x": (-0.55, 0.45), "y": (-0.62, 0.62), "z": (-0.01, 1.0)},
+            "goal_position": GOAL_POSITION,
+            "tolerance": PUCK_SUCCESS_TOLERANCE,
+            "max_speed": 0.05,
+            "stable_steps": 10,
         },
+    )
+    puck_out_of_bounds = DoneTerm(
+        func=mdp.out_of_bound,
+        params={"asset_cfg": SceneEntityCfg("puck"), "in_bound_range": PUCK_IN_BOUNDS_RANGE},
     )
     unstable_robot = DoneTerm(func=mdp.abnormal_robot_state)
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
@@ -783,8 +800,8 @@ class PhysicsCfg(PresetCfg):
 
 
 @configclass
-class SO101VialEnvCfg(ManagerBasedRLEnvCfg):
-    """State task trained from physics-validated reset poses."""
+class SO101PlanarPushingEnvCfg(ManagerBasedRLEnvCfg):
+    """State-teacher planar pushing with minimal hybrid shaping and dataset resets."""
 
     scene: SO101SceneCfg = SO101SceneCfg(num_envs=4096, env_spacing=0.9, replicate_physics=True)
     actions: ActionsCfg = ActionsCfg()
@@ -804,22 +821,8 @@ class SO101VialEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(0.64, 0.0, 0.36), lookat=(0.19, 0.02, 0.075))
 
     def play_mode(self):
-        """Play and evaluate complete episodes from the home pose, in dataset order.
-
-        The nominal task pins the vial to its workshop material and mass; sim2real keeps its physics randomization.
-        """
-        from isaaclab_planar_pushing.utils import evaluation
-
-        requested_num_envs = self.scene.num_envs
+        """Use visibility-validated variable home starts for interactive play."""
         super().play_mode()
-        if evaluation.EXACT_EVALUATION_ACTIVE:
-            self.scene.num_envs = min(requested_num_envs, evaluation.EVALUATION_EPISODES)
-        else:
-            self.scene.num_envs = min(self.scene.num_envs, 16)
-        self.events.reset_from_dataset.params["sequential"] = True
-        self.events.reset_from_dataset.params["phase_weights"] = CANONICAL_START
-        if not isinstance(self.events, Sim2RealEventsCfg):
-            self.events.vial_material.params.update(
-                static_friction_range=(0.7, 0.7), dynamic_friction_range=(0.7, 0.7), restitution_range=(0.0, 0.0)
-            )
-            self.events.vial_mass.params["mass_distribution_params"] = (0.020, 0.020)
+        self.events.reset_from_dataset.params["phase_weights"] = HOME_START
+        self.events.reset_from_dataset.params["sequential"] = False
+        self.scene.num_envs = min(self.scene.num_envs, 16)

@@ -109,6 +109,36 @@ The accepted state teacher is `model_400.pt` from the visible-start run above (S
 contact force, and 0.0991 mean action-rate L2. Later checkpoints were faster but rougher; `model_799.pt` regressed to
 123/128, so checkpoint selectors such as `latest` must not be used for teacher-data generation.
 
+### Camera distillation
+
+Camera distillation uses the separate task ID `Isaac-Planar-Pushing-SO101-Camera-v0` and requires
+`presets=newton_mjwarp,newton_renderer`. The student receives two RGB frames stacked as `6x48x64` plus 23 values of
+proprioception. A frozen teacher receives the exact 49-value state-policy observation and labels the student's five
+actions. Training enables moderate RGB and proprioception corruption; play and evaluation disable that corruption.
+
+Verify and smoke-test the accepted teacher with:
+
+```bash
+sha256sum logs/rsl_rl/so101_planar_pushing_state/2026-12-15_14-18-19_visible-puck-starts-state-teacher/model_400.pt
+
+TEACHER_CHECKPOINT='logs/rsl_rl/so101_planar_pushing_state/2026-12-15_14-18-19_visible-puck-starts-state-teacher/model_400.pt'
+env -u PYTHONPATH uv run isaaclab train \
+  --rl_library rsl_rl \
+  --task Isaac-Planar-Pushing-SO101-Camera-v0 \
+  --num_envs 8 --max_iterations 2 --run_name smoke \
+  --checkpoint "$TEACHER_CHECKPOINT" \
+  presets=newton_mjwarp,newton_renderer
+```
+
+This smoke run verifies strict teacher-checkpoint loading, finite distillation loss, and student checkpoint saving; two
+iterations do not establish useful policy quality. Runs are written under
+`logs/rsl_rl/so101_planar_pushing_camera_distillation/`. Full student training remains a future run. Select its
+environment count from measured VRAM usage rather than copying the tutorial's 1024 environments onto this 8 GB GPU.
+
+The validated scope is nominal camera distillation with moderate training corruption and clean play/evaluation.
+Sim-to-real randomization, camera PPO, full student training and evaluation, and hardware deployment have not yet been
+validated.
+
 The repository bundles the validated decoupled schema-v2 reset artifact at
 `src/isaaclab_planar_pushing/assets/data/planar_pushing/so101_planar_pushing_reset_dataset.pt`. Its provenance records
 independent phase-0 sources and connected phase-1–5 groups without claiming a connection between the two banks.

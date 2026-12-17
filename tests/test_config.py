@@ -31,23 +31,47 @@ from isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg import (
 )
 from isaaclab_planar_pushing.tasks.planar_pushing.reset.curriculum import ALL_PHASES, HOME_START
 
-TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
+STATE_TASK_ID = "Isaac-Planar-Pushing-SO101-v0"
+CAMERA_TASK_ID = "Isaac-Planar-Pushing-SO101-Camera-v0"
 
 
 def _state(*presets):
     return resolve_presets(SO101PlanarPushingEnvCfg(), ["newton_mjwarp", *presets])
 
 
-def test_only_baseline_task_is_registered_with_state_rsl_rl_entry_point():
+def test_state_and_camera_tasks_have_distinct_rsl_rl_entry_points():
     ids = sorted(
         spec.id
         for spec in gym.registry.values()
         if str(spec.kwargs.get("env_cfg_entry_point", "")).startswith("isaaclab_planar_pushing.tasks")
     )
-    assert ids == [TASK_ID]
-    state = gym.spec(TASK_ID).kwargs
-    assert state["env_cfg_entry_point"].endswith("env_cfg:SO101PlanarPushingEnvCfg")
-    assert state["rsl_rl_cfg_entry_point"].endswith("rsl_rl_ppo_cfg:SO101PlanarPushingPPORunnerCfg")
+    assert ids == [CAMERA_TASK_ID, STATE_TASK_ID]
+
+    state = gym.spec(STATE_TASK_ID)
+    assert state.entry_point == "isaaclab.envs:ManagerBasedRLEnv"
+    assert state.kwargs == {
+        "env_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.env_cfg:SO101PlanarPushingEnvCfg"
+        ),
+        "rsl_rl_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_ppo_cfg:"
+            "SO101PlanarPushingPPORunnerCfg"
+        ),
+        "default_agent": "rsl_rl",
+    }
+
+    camera = gym.spec(CAMERA_TASK_ID)
+    assert camera.entry_point == "isaaclab.envs:ManagerBasedRLEnv"
+    assert camera.kwargs == {
+        "env_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.camera_env_cfg:SO101PlanarPushingCameraEnvCfg"
+        ),
+        "rsl_rl_cfg_entry_point": (
+            "isaaclab_planar_pushing.tasks.planar_pushing.config.so101.agents.rsl_rl_distillation_cfg:"
+            "SO101CameraDistillationRunnerCfg"
+        ),
+        "default_agent": "rsl_rl",
+    }
 
 
 def test_nominal_state_task():
